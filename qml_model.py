@@ -13,7 +13,9 @@ import subprocess
 import tempfile
 import threading
 import time
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
+
+import monet
 
 from PySide6.QtCore import QObject, QUrl, Property, Signal, Slot
 
@@ -251,7 +253,11 @@ class Bridge(QObject):
     BOOKMARKS_FILE = os.path.join(get_user_data_dir(), "bookmarks.json")
 
     deviceChanged = Signal()
-    monetColorChanged = Signal()
+    schemesChanged = Signal()
+    syncingChanged = Signal()
+    _schemeReady = Signal(str, object, bool)
+    _cache_path = Path(CACHE_DIR).parent / "monet.json"
+
     def __init__(self):
         super().__init__()
         self.bridge = AdbBridge()
@@ -272,27 +278,13 @@ class Bridge(QObject):
         self._mcp_thread = None
         self._mcp_loop = None
         self._mem_total = 0
-        # 莫奈色板：跑手机上的 /data/local/tmp/莫奈.sh，存全部 65 色
-        self._monet_palette = {}
-        self._monet_color = "#6fd3c4"
-        self._monet_colors = ["#6fd3c4"] * 20
-        self._selected_monet_color = "#6fd3c4"
-        self._folder_color = "#6fd3c4"
-        self._history = []  # 历史记录
-        if self._device_connected:
-            try:
-                raw = self.bridge.exec_shell("sh /data/local/tmp/莫奈.sh", timeout=15)
-                self._monet_palette = Bridge._parse_monet_palette(raw)
-                # 全局强调色 = accent1_400；文件夹背景 = accent3_600
-                self._monet_color = self._monet_palette.get("accent1", {}).get(400, "#6fd3c4")
-                self._selected_monet_color = self._monet_color
-                self._folder_color = self._monet_palette.get("accent3", {}).get(600, "#6fd3c4")
-                self._monet_colors = Bridge._flatten_palette(self._monet_palette)
-                print(f"[莫奈] 色板加载: {len(self._monet_palette)} 系, "
-                      f"强调色={self._monet_color}, 文件夹色={self._folder_color}")
-            except Exception as e:
-                print("莫奈色板获取失败:", e)
         self._mem_available = 0
+        self._schemes = monet.load_cache(self._cache_path)
+        self._syncing = False
+        self._schemeReady.connect(self._apply_scheme)
+        self.deviceChanged.connect(self._sync_device_colors)
+        self._sync_device_colors()
+        self._history = []  # 历史记录
         self._ctrl_down = False
         self._drag_active = False
         # 拖拽载荷后台准备的状态
@@ -1099,15 +1091,15 @@ class Bridge(QObject):
             windows = QGuiApplication.topLevelWindows()
             parent = windows[0] if windows else None
 
-            dark = self._theme == "dark"
+            colors = self._schemes[self._theme]
             pm = QPixmap(300, 56)
             pm.fill(Qt.transparent)
             pt = QPainter(pm)
             pt.setRenderHint(QPainter.RenderHint.Antialiasing)
-            pt.setPen(QColor(130, 130, 130, 180))
-            pt.setBrush(QColor(45, 45, 45, 235) if dark else QColor(255, 255, 255, 242))
+            pt.setPen(QColor(colors["outline_variant"]))
+            pt.setBrush(QColor(colors["surface_container_high"]))
             pt.drawRoundedRect(QRectF(1, 1, 298, 54), 10, 10)
-            pt.setPen(QColor("#eee") if dark else QColor("#111"))
+            pt.setPen(QColor(colors["on_surface"]))
             pt.setFont(QFont("Microsoft YaHei", 10))
             pt.drawText(QRectF(14, 0, 272, 56), Qt.AlignmentFlag.AlignVCenter, label)
             pt.end()
@@ -1209,94 +1201,58 @@ class Bridge(QObject):
     def mcpPort(self):
         return self.MCP_PORT
 
-    # ---------- 莫奈色板解析 ----------
+    @Property("QVariantMap", notify=schemesChanged)
+    def schemes(self):
+        return self._schemes
 
-    @staticmethod
-    def _strip_alpha(hex8: str) -> str:
-        """#AARRGGBB -> #RRGGBB"""
-        if len(hex8) == 9 and hex8.startswith("#"):
-            return "#" + hex8[3:]
-        return hex8
+    @Property(bool, notify=syncingChanged)
+    def syncing(self):
+        return self._syncing
 
-    @staticmethod
-    def _parse_monet_palette(raw: str) -> dict:
-        """解析 莫奈.sh 输出 -> {family: {shade: "#RRGGBB"}}
-        family ∈ accent1/accent2/accent3/neutral1/neutral2
-        """
-        clean = re.sub(r'\x1b\[[0-9;]*[A-Za-z]', '', raw)
-        palette: dict = {}
-        for m in re.finditer(
-            r'system_(accent[123]|neutral[12])_(\d+)\s*:\s*(#[0-9A-Fa-f]{8})',
-            clean,
-        ):
-            family, shade, value = m.group(1), int(m.group(2)), m.group(3)
-            palette.setdefault(family, {})[shade] = Bridge._strip_alpha(value)
-        return palette
+    @Slot()
+    def _sync_device_colors(self):
+        if self._device_connected:
+            self._start_sync(False)
 
-    @staticmethod
-    def _flatten_palette(palette: dict) -> list:
-        """嵌套色板拍平成 list，兼容老的 monetColors 属性。"""
-        flat = []
-        for fam in ("accent1", "accent2", "accent3", "neutral1", "neutral2"):
-            d = palette.get(fam, {})
-            for shade in sorted(d.keys()):
-                flat.append(d[shade])
-        return flat
+    @Slot()
+    def refreshColors(self):
+        self._start_sync(True)
 
-    @Property(str, notify=monetColorChanged)
-    def monetColor(self):
-        """全局强调色（= accent1_400）"""
-        return self._selected_monet_color
+    def _start_sync(self, manual):
+        serial = self.bridge.serial
+        if self._syncing or not serial:
+            return
+        self._syncing = True
+        self.syncingChanged.emit()
 
-    @Property(str, constant=True)
-    def folderColor(self):
-        """浏览页文件夹背景（= accent3_600）"""
-        return self._folder_color
+        def fetch():
+            try:
+                data = monet.read_scheme(self.bridge.adb_path, serial)
+            except (ValueError, OSError, subprocess.SubprocessError) as exc:
+                print("读取动态配色失败:", exc)
+                data = None
+            self._schemeReady.emit(serial, data, manual)
 
-    @Property(str, constant=True)
-    def progressTrackColor(self):
-        """进度条轨道色（= accent1_800）"""
-        return self._pick("accent1", 800, "#472150")
+        threading.Thread(target=fetch, daemon=True).start()
 
-    # 语义化莫奈颜色，方便后续控件使用（按 Material 3 标准 shade 取）
-    def _pick(self, family: str, shade: int, fallback: str) -> str:
-        return self._monet_palette.get(family, {}).get(shade, fallback)
-
-    @Property(str, constant=True)
-    def primaryColor(self):
-        """主色 accent1_400"""
-        return self._pick("accent1", 400, "#6fd3c4")
-
-    @Property(str, constant=True)
-    def primaryContainer(self):
-        """主色容器 accent1_900"""
-        return self._pick("accent1", 900, "#6fd3c4")
-
-    @Property(str, constant=True)
-    def secondaryColor(self):
-        """次色 accent2_400"""
-        return self._pick("accent2", 400, "#ff9800")
-
-    @Property(str, constant=True)
-    def tertiaryColor(self):
-        """第三色 accent3_400（砖红/陶土，进度条等用）"""
-        return self._pick("accent3", 400, "#9c27b0")
-
-    @Property(str, constant=True)
-    def complementaryColor(self):
-        """互补色 accent3_800"""
-        return self._pick("accent3", 800, "#4caf50")
-
-    @Slot(str)
-    def setMonetColor(self, color: str):
-        """切换文件夹背景色"""
-        self._selected_monet_color = color
-        self.monetColorChanged.emit()
-
-    @Property(list, constant=True)
-    def monetColors(self):
-        """返回 5 个深浅不同的莫奈色，从浅到深"""
-        return self._monet_colors
+    @Slot(str, object, bool)
+    def _apply_scheme(self, serial, data, manual):
+        self._syncing = False
+        self.syncingChanged.emit()
+        if serial != self.bridge.serial:
+            self._sync_device_colors()
+            return
+        if data:
+            self._schemes = data
+            self.schemesChanged.emit()
+            try:
+                tmp = self._cache_path.with_suffix(".tmp")
+                tmp.write_text(json.dumps(data), encoding="utf-8")
+                tmp.replace(self._cache_path)
+            except OSError as exc:
+                print("缓存动态配色失败:", exc)
+        if manual:
+            self.toastMessage.emit("已同步手机配色" if data else "无法获取系统配色，已保留当前颜色")
 
     @Slot()
     def toggleMcp(self):
@@ -1412,7 +1368,10 @@ class Bridge(QObject):
                 # 之前已连接，检测是否断开
                 try:
                     # 用 adb devices 看设备在不在
-                    self.bridge.serial = self.bridge.check_device()
+                    serial = self.bridge.check_device()
+                    if serial != self.bridge.serial:
+                        self.bridge.serial = serial
+                        self.deviceChanged.emit()
                 except Exception:
                     # 设备断开了
                     self._device_connected = False

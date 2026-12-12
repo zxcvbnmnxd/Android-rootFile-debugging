@@ -28,6 +28,8 @@ def main():
         print(f"[QML] {msg}", flush=True)
 
     qInstallMessageHandler(handler)
+    from PySide6.QtQuickControls2 import QQuickStyle
+    QQuickStyle.setStyle("Material")
     app = QGuiApplication(sys.argv)
 
     # Windows 任务栏设置：设置 AppUserModelID，让任务栏显示自定义图标，而不是 Python 图标

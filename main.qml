@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls.impl as Impl
 import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
@@ -13,12 +14,54 @@ ApplicationWindow {
     title: "Dny管理器"
 
     Material.theme: rootObj.theme === "dark" ? Material.Dark : Material.Light
-    Material.accent: rootObj.monetColor  // 所有控件强调色用莫奈主色
+    readonly property var tones: rootObj.schemes[rootObj.theme]
+    color: tones.surface
+    Material.background: tones.surface
+    Material.foreground: tones.on_surface
+    Material.primary: tones.primary
+    Material.accent: tones.primary
+
+    component EntryIcon: Item {
+        required property bool folder
+        required property string filename
+        readonly property string role: folder ? "primary_container"
+            : /\.(mp3|wav|flac|aac|ogg|m4a)$/i.test(filename) ? "tertiary_container"
+            : /\.(zip|rar|7z|tar|gz)$/i.test(filename) ? "secondary_container" : "surface_container_high"
+        Layout.preferredWidth: 28
+        Layout.preferredHeight: 28
+        Rectangle {
+            anchors.fill: parent
+            radius: 6
+            color: root.tones[parent.role]
+        }
+        Impl.IconImage {
+            anchors.centerIn: parent
+            width: 18
+            height: 18
+            color: parent.role === "surface_container_high" ? root.tones.on_surface_variant
+                                                          : root.tones["on_" + parent.role]
+            source: {
+                var n = parent.filename.toLowerCase()
+                if (parent.folder)
+                    return "file:svg/folder-svgrepo-com.svg"
+                if (n.endsWith(".mp3") || n.endsWith(".wav") || n.endsWith(".flac") || n.endsWith(".ogg") || n.endsWith(".m4a") || n.endsWith(".aac"))
+                    return "file:svg/music-note-svgrepo-com.svg"
+                if (n.endsWith(".log"))
+                    return "file:svg/file-exclamation-alt-1-svgrepo-com.svg"
+                if (n.endsWith(".jpg") || n.endsWith(".jpeg") || n.endsWith(".png") || n.endsWith(".gif") || n.endsWith(".webp") || n.endsWith(".bmp"))
+                    return "file:svg/folder-image-svgrepo-com.svg"
+                if (n.endsWith(".zip") || n.endsWith(".rar") || n.endsWith(".7z") || n.endsWith(".tar") || n.endsWith(".gz"))
+                    return "file:svg/folder-arrow-down-svgrepo-com.svg"
+                if (n.endsWith(".rc") || n.endsWith(".sh") || n.endsWith(".shell"))
+                    return "file:svg/file-code-svgrepo-com.svg"
+                return "file:svg/memo-svgrepo-com.svg"
+            }
+        }
+    }
 
     property bool sidebarOpen: false
     property bool toolsOpen: false
     property bool networkExpanded: false
-    property int selectedMonetIndex: 2  // 默认选主色系第3个（中等亮度红）
     property bool aboutOpen: false  // 致谢面板
     property bool bookmarksOpen: false
     property string currentBookmarkGroup: "全部"
@@ -146,7 +189,7 @@ ApplicationWindow {
             spacing: 0
 
             ToolBar {
-                Material.background: root.Material.theme === Material.Dark ? "#252525" : "#ffffff"
+                Material.background: root.tones.surface_container
                 Layout.fillWidth: true
                 RowLayout {
                     anchors.fill: parent
@@ -177,7 +220,7 @@ ApplicationWindow {
                                 text: rootObj.activeName === "left" ? leftPanel.path : rightPanel.path
                                 elide: Label.ElideMiddle
                                 horizontalAlignment: Label.AlignHCenter
-                                color: root.Material.theme === Material.Dark ? "#eee" : "#111"
+                                color: root.tones.on_surface
                             }
                         }
                         Label {
@@ -186,7 +229,7 @@ ApplicationWindow {
                             text: rootObj.activeName === "left" ? leftPanel.stats : rightPanel.stats
                             font.pixelSize: 10
                             horizontalAlignment: Label.AlignHCenter
-                            color: "#888"
+                            color: root.tones.on_surface_variant
                         }
                     }
                     Button {
@@ -214,7 +257,7 @@ ApplicationWindow {
                         anchors.fill: parent
                         Label {
                             text: leftPanel.path
-                            color: root.Material.theme === Material.Dark ? "#aaa" : "#555"
+                            color: root.tones.on_surface_variant
                             font.pixelSize: 11
                             padding: 2
                         }
@@ -274,14 +317,13 @@ ApplicationWindow {
                                 background: Rectangle {
                                     radius: 4
                                     color: {
-                                        var dark = root.Material.theme === Material.Dark
                                         // 从电脑拖文件进来时，高亮"松手会传进哪个目录"
                                         if (root.dropPanel === "left" && root.dropTarget === modelData.name)
-                                            return dark ? "#2f5d3a" : "#c8f0d0"
+                                            return root.tones.primary_container
                                         if (root.isSel("left", modelData.name))
-                                            return dark ? "#2a4d69" : "#cfe4f7"
+                                            return root.tones.secondary_container
                                         if (leftDel.hovered)
-                                            return dark ? "#333333" : "#f0f0f0"
+                                            return root.tones.surface_container_high
                                         return "transparent"
                                     }
                                 }
@@ -338,55 +380,9 @@ ApplicationWindow {
                                     anchors.leftMargin: 8
                                     anchors.rightMargin: 12
                                     spacing: 6
-                                    Item {
-                                        Layout.preferredWidth: 28
-                                        Layout.preferredHeight: 28
-                                        Layout.alignment: Qt.AlignVCenter
-                                        // 文件夹莫奈色背景
-                                        Rectangle {
-                                            anchors.fill: parent
-                                            radius: 6
-                                            visible: true
-                                            color: {
-                                                var n = modelData.name.toLowerCase()
-                                                if (modelData.isDir) {
-                                                    return rootObj.folderColor  // 文件夹：accent3_600，不透明
-                                                } else if (n.endsWith(".mp3") || n.endsWith(".wav") || n.endsWith(".flac") || n.endsWith(".aac") || n.endsWith(".ogg") || n.endsWith(".m4a")) {
-                                                    return "#d32f2f"  // 音频：深红
-                                                } else if (n.endsWith(".zip") || n.endsWith(".rar") || n.endsWith(".7z") || n.endsWith(".tar") || n.endsWith(".gz")) {
-                                                    return "#5d4037"  // 压缩包
-                                                } else {
-                                                    return "#1565c0"  // 普通文件深蓝
-                                                }
-                                            }
-                                        }
-                                        Image {
-                                            anchors.centerIn: parent
-                                            width: 18
-                                            height: 18
-                                            source: {
-                                                var n = modelData.name.toLowerCase()
-                                                var dark = root.Material.theme === Material.Dark
-                                                var base = dark ? "_white" : ""
-                                                // 所有图标都用白色，在彩色背景上更清楚
-                                                var hasBg = true
-                                                if (hasBg) base = "_white"
-                                                if (modelData.isDir)
-                                                    return "file:svg/folder-svgrepo-com" + base + ".svg"
-                                                if (n.endsWith(".mp3") || n.endsWith(".wav") || n.endsWith(".flac") || n.endsWith(".ogg") || n.endsWith(".m4a") || n.endsWith(".aac"))
-                                                    return "file:svg/music-note-svgrepo-com" + base + ".svg"
-                                                if (n.endsWith(".log"))
-                                                    return "file:svg/file-exclamation-alt-1-svgrepo-com" + base + ".svg"
-                                                if (n.endsWith(".jpg") || n.endsWith(".jpeg") || n.endsWith(".png") || n.endsWith(".gif") || n.endsWith(".webp") || n.endsWith(".bmp"))
-                                                    return "file:svg/folder-image-svgrepo-com" + base + ".svg"
-                                                if (n.endsWith(".zip") || n.endsWith(".rar") || n.endsWith(".7z") || n.endsWith(".tar") || n.endsWith(".gz"))
-                                                    return "file:svg/folder-arrow-down-svgrepo-com" + base + ".svg"
-                                                if (n.endsWith(".rc") || n.endsWith(".sh") || n.endsWith(".shell"))
-                                                    return "file:svg/file-code-svgrepo-com" + base + ".svg"
-                                                return "file:svg/memo-svgrepo-com" + base + ".svg"
-                                            }
-                                            fillMode: Image.PreserveAspectFit
-                                        }
+                                    EntryIcon {
+                                        folder: modelData.isDir
+                                        filename: modelData.name
                                     }
                                     ColumnLayout {
                                         Layout.fillWidth: true
@@ -395,24 +391,24 @@ ApplicationWindow {
                                             text: modelData.name
                                             Layout.fillWidth: true
                                             elide: Label.ElideRight
-                                            color: root.Material.theme === Material.Dark ? "#eee" : "#111"
+                                            color: root.isSel("left", modelData.name) ? root.tones.on_secondary_container : root.tones.on_surface
                                         }
                                         Label {
                                             text: modelData.mtime
                                             Layout.fillWidth: true
-                                            color: "#888"
+                                            color: root.tones.on_surface_variant
                                             font.pixelSize: 10
                                         }
                                     }
                                     Label {
                                         text: modelData.mode
-                                        color: root.Material.theme === Material.Dark ? "#6fd3c4" : "#2a9d8f"
+                                        color: root.tones.primary
                                         Layout.preferredWidth: 75
                                         font.pixelSize: 10
                                     }
                                     Label {
                                         text: modelData.size
-                                        color: root.Material.theme === Material.Dark ? "#d4c77a" : "#b08900"
+                                        color: root.tones.tertiary
                                         Layout.preferredWidth: 55
                                         horizontalAlignment: Text.AlignRight
                                         font.pixelSize: 10
@@ -432,7 +428,7 @@ ApplicationWindow {
                         anchors.fill: parent
                         Label {
                             text: rightPanel.path
-                            color: root.Material.theme === Material.Dark ? "#aaa" : "#555"
+                            color: root.tones.on_surface_variant
                             font.pixelSize: 11
                             padding: 2
                         }
@@ -489,14 +485,13 @@ ApplicationWindow {
                                 background: Rectangle {
                                     radius: 4
                                     color: {
-                                        var dark = root.Material.theme === Material.Dark
                                         // 从电脑拖文件进来时，高亮"松手会传进哪个目录"
                                         if (root.dropPanel === "right" && root.dropTarget === modelData.name)
-                                            return dark ? "#2f5d3a" : "#c8f0d0"
+                                            return root.tones.primary_container
                                         if (root.isSel("right", modelData.name))
-                                            return dark ? "#2a4d69" : "#cfe4f7"
+                                            return root.tones.secondary_container
                                         if (rightDel.hovered)
-                                            return dark ? "#333333" : "#f0f0f0"
+                                            return root.tones.surface_container_high
                                         return "transparent"
                                     }
                                 }
@@ -551,55 +546,9 @@ ApplicationWindow {
                                     anchors.leftMargin: 8
                                     anchors.rightMargin: 12
                                     spacing: 6
-                                    Item {
-                                        Layout.preferredWidth: 28
-                                        Layout.preferredHeight: 28
-                                        Layout.alignment: Qt.AlignVCenter
-                                        // 文件夹莫奈色背景
-                                        Rectangle {
-                                            anchors.fill: parent
-                                            radius: 6
-                                            visible: true
-                                            color: {
-                                                var n = modelData.name.toLowerCase()
-                                                if (modelData.isDir) {
-                                                    return rootObj.folderColor  // 文件夹：accent3_600，不透明
-                                                } else if (n.endsWith(".mp3") || n.endsWith(".wav") || n.endsWith(".flac") || n.endsWith(".aac") || n.endsWith(".ogg") || n.endsWith(".m4a")) {
-                                                    return "#d32f2f"  // 音频：深红
-                                                } else if (n.endsWith(".zip") || n.endsWith(".rar") || n.endsWith(".7z") || n.endsWith(".tar") || n.endsWith(".gz")) {
-                                                    return "#5d4037"  // 压缩包
-                                                } else {
-                                                    return "#1565c0"  // 普通文件深蓝
-                                                }
-                                            }
-                                        }
-                                        Image {
-                                            anchors.centerIn: parent
-                                            width: 18
-                                            height: 18
-                                            source: {
-                                                var n = modelData.name.toLowerCase()
-                                                var dark = root.Material.theme === Material.Dark
-                                                var base = dark ? "_white" : ""
-                                                // 所有图标都用白色，在彩色背景上更清楚
-                                                var hasBg = true
-                                                if (hasBg) base = "_white"
-                                                if (modelData.isDir)
-                                                    return "file:svg/folder-svgrepo-com" + base + ".svg"
-                                                if (n.endsWith(".mp3") || n.endsWith(".wav") || n.endsWith(".flac") || n.endsWith(".ogg") || n.endsWith(".m4a") || n.endsWith(".aac"))
-                                                    return "file:svg/music-note-svgrepo-com" + base + ".svg"
-                                                if (n.endsWith(".log"))
-                                                    return "file:svg/file-exclamation-alt-1-svgrepo-com" + base + ".svg"
-                                                if (n.endsWith(".jpg") || n.endsWith(".jpeg") || n.endsWith(".png") || n.endsWith(".gif") || n.endsWith(".webp") || n.endsWith(".bmp"))
-                                                    return "file:svg/folder-image-svgrepo-com" + base + ".svg"
-                                                if (n.endsWith(".zip") || n.endsWith(".rar") || n.endsWith(".7z") || n.endsWith(".tar") || n.endsWith(".gz"))
-                                                    return "file:svg/folder-arrow-down-svgrepo-com" + base + ".svg"
-                                                if (n.endsWith(".rc") || n.endsWith(".sh") || n.endsWith(".shell"))
-                                                    return "file:svg/file-code-svgrepo-com" + base + ".svg"
-                                                return "file:svg/memo-svgrepo-com" + base + ".svg"
-                                            }
-                                            fillMode: Image.PreserveAspectFit
-                                        }
+                                    EntryIcon {
+                                        folder: modelData.isDir
+                                        filename: modelData.name
                                     }
                                     ColumnLayout {
                                         Layout.fillWidth: true
@@ -608,24 +557,24 @@ ApplicationWindow {
                                             text: modelData.name
                                             Layout.fillWidth: true
                                             elide: Label.ElideRight
-                                            color: root.Material.theme === Material.Dark ? "#eee" : "#111"
+                                            color: root.isSel("right", modelData.name) ? root.tones.on_secondary_container : root.tones.on_surface
                                         }
                                         Label {
                                             text: modelData.mtime
                                             Layout.fillWidth: true
-                                            color: "#888"
+                                            color: root.tones.on_surface_variant
                                             font.pixelSize: 10
                                         }
                                     }
                                     Label {
                                         text: modelData.mode
-                                        color: root.Material.theme === Material.Dark ? "#6fd3c4" : "#2a9d8f"
+                                        color: root.tones.primary
                                         Layout.preferredWidth: 75
                                         font.pixelSize: 10
                                     }
                                     Label {
                                         text: modelData.size
-                                        color: root.Material.theme === Material.Dark ? "#d4c77a" : "#b08900"
+                                        color: root.tones.tertiary
                                         Layout.preferredWidth: 55
                                         horizontalAlignment: Text.AlignRight
                                         font.pixelSize: 10
@@ -640,7 +589,7 @@ ApplicationWindow {
 
             ToolBar {
                 id: dockBar
-                Material.background: root.Material.theme === Material.Dark ? "#252525" : "#ffffff"
+                Material.background: root.tones.surface_container_high
                 Layout.fillWidth: true
                 // 在这条工具条上向上滑 → 打开书签面板。
                 // 手势由 Python 侧轮询物理鼠标状态来判定（见 qml_model.py 的 _checkDockSwipe），
@@ -722,7 +671,7 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 text: editPath + (root.editTruncated ? "（文件较大，只读预览前 400KB）" : "")
                 padding: 8
-                color: root.Material.theme === Material.Dark ? "#aaa" : "#555"
+                color: root.tones.on_surface_variant
                 elide: Label.ElideMiddle
             }
             TextArea {
@@ -735,7 +684,7 @@ ApplicationWindow {
                 wrapMode: editContent.length > 20000 ? TextEdit.NoWrap : TextEdit.WrapAtWordBoundaryOrAnywhere
             }
             ToolBar {
-                Material.background: root.Material.theme === Material.Dark ? "#252525" : "#ffffff"
+                Material.background: root.tones.surface_container
                 Layout.fillWidth: true
                 RowLayout {
                     anchors.centerIn: parent
@@ -773,8 +722,8 @@ ApplicationWindow {
         width: Math.min(320, dragGhostLabel.implicitWidth + 58)
         height: 40
         radius: 8
-        color: root.Material.theme === Material.Dark ? "#2d2d2d" : "#ffffff"
-        border.color: root.Material.theme === Material.Dark ? "#555555" : "#bbbbbb"
+        color: root.tones.surface_container
+        border.color: root.tones.outline_variant
         opacity: 0.92
         z: 999
         Row {
@@ -795,7 +744,7 @@ ApplicationWindow {
                 anchors.verticalCenter: parent.verticalCenter
                 text: rootObj.dragLabel
                 elide: Label.ElideMiddle
-                color: root.Material.theme === Material.Dark ? "#eee" : "#111"
+                color: root.tones.on_surface
             }
         }
     }
@@ -830,8 +779,8 @@ ApplicationWindow {
             height: Math.min(parent.height - 160, 600)
             radius: 12
             border.width: 1
-            border.color: root.Material.theme === Material.Dark ? "#3a3a3a" : "#d0d0d0"
-            color: root.Material.theme === Material.Dark ? "#1e1e1e" : "#ffffff"
+            border.color: root.tones.outline_variant
+            color: root.tones.surface_container
 
             ColumnLayout {
                 anchors.fill: parent
@@ -856,7 +805,7 @@ ApplicationWindow {
                         Item { Layout.fillWidth: true }
                         Label {
                             text: Math.round(imageArea.imgScale * 100) + "%  ·  Ctrl+滚轮缩放 / 双击还原"
-                            color: root.Material.theme === Material.Dark ? "#999999" : "#555555"
+                            color: root.tones.on_surface_variant
                             font.pixelSize: 11
                             rightPadding: 12
                         }
@@ -869,7 +818,7 @@ ApplicationWindow {
                     Layout.bottomMargin: imageCard.radius - 2
                     Layout.leftMargin: imageCard.radius - 2
                     Layout.rightMargin: imageCard.radius - 2
-                    color: root.Material.theme === Material.Dark ? "#141414" : "#f5f5f5"
+                    color: root.tones.surface
                     radius: 10
                     clip: true
                     property real imgScale: 1.0
@@ -950,7 +899,7 @@ ApplicationWindow {
             anchors.top: parent.top
             anchors.bottom: parent.bottom
             width: 280
-            color: root.Material.theme === Material.Dark ? "#1e1e1e" : "#f5f5f5"
+            color: root.tones.surface_container
             z: 11
             MouseArea { anchors.fill: parent }  // 拦截点击，防止穿透到scrim
             ColumnLayout {
@@ -961,7 +910,7 @@ ApplicationWindow {
                 Rectangle {
                     Layout.fillWidth: true
                     Layout.preferredHeight: 64
-                    color: root.Material.theme === Material.Dark ? "#252525" : "#ffffff"
+                    color: root.tones.surface_container
                     RowLayout {
                         anchors.fill: parent
                         anchors.leftMargin: 16
@@ -974,12 +923,12 @@ ApplicationWindow {
                                 text: "Android Root Browser"
                                 font.bold: true
                                 font.pixelSize: 14
-                                color: root.Material.theme === Material.Dark ? "#eee" : "#111"
+                                color: root.tones.on_surface
                             }
                             Label {
                                 text: rootObj.deviceInfo()
                                 font.pixelSize: 10
-                                color: "#4caf50"
+                                color: root.tones.primary
                             }
                         }
                         Button {
@@ -1013,9 +962,10 @@ ApplicationWindow {
                             width: 28
                             height: 28
                             radius: 14
-                            color: rootObj.folderColor
+                            color: root.tones.primary_container
                             Layout.alignment: Qt.AlignVCenter
-                            Image {
+                            Impl.IconImage {
+                                color: root.tones.on_primary_container
                                 anchors.centerIn: parent
                                 width: 15
                                 height: 15
@@ -1028,21 +978,21 @@ ApplicationWindow {
                             spacing: 4
                             Label {
                                 text: "存储状态"
-                                color: "#888"
+                                color: root.tones.on_surface_variant
                                 font.pixelSize: 11
                             }
                             Rectangle {
                                 Layout.fillWidth: true
                                 Layout.preferredHeight: 6
                                 radius: 3
-                                color: rootObj.progressTrackColor
+                                color: root.tones.surface_container_high
                                 Rectangle {
                                     anchors.left: parent.left
                                     anchors.top: parent.top
                                     anchors.bottom: parent.bottom
                                     radius: 3
                                     width: parent.width * Math.min(1, Math.max(0, rootObj.memPercent / 100))
-                                    color: rootObj.monetColor
+                                    color: root.tones.primary
                                 }
                             }
                             RowLayout {
@@ -1050,71 +1000,28 @@ ApplicationWindow {
                                 spacing: 4
                                 Label {
                                     text: rootObj.memPercent.toFixed(0) + "% 已用"
-                                    color: root.Material.theme === Material.Dark ? "#ccc" : "#333"
+                                    color: root.tones.on_surface
                                     font.pixelSize: 11
                             }
                             Item { Layout.fillWidth: true }
                             Label {
                                 text: (rootObj.memAvailable / 1024 / 1024 / 1024).toFixed(1) + "G 可用 / " + (rootObj.memTotal / 1024 / 1024 / 1024).toFixed(1) + "G"
-                                color: "#888"
+                                color: root.tones.on_surface_variant
                                 font.pixelSize: 10
                             }
                         }
                     }
                     } // 存储状态 RowLayout 闭合
 
-                    // 莫奈颜色选择（暂时隐藏）
-                    ColumnLayout {
+                    Button {
                         Layout.fillWidth: true
-                        spacing: 6
-                        visible: false  // 暂时隐藏，不删除
-                        Label {
-                            text: {
-                                var idx = root.selectedMonetIndex
-                                var family = ""
-                                var tone = ""
-                                if (idx < 5) {
-                                    family = "红色系（主色）"
-                                    tone = "深浅" + (idx + 1) + "/5"
-                                } else if (idx < 10) {
-                                    family = "橙色系（次色）"
-                                    tone = "深浅" + (idx - 5 + 1) + "/5"
-                                } else if (idx < 15) {
-                                    family = "紫色系（第三色）"
-                                    tone = "深浅" + (idx - 10 + 1) + "/5"
-                                } else {
-                                    family = "绿色系（互补色）"
-                                    tone = "深浅" + (idx - 15 + 1) + "/5"
-                                }
-                                return "当前选择: " + family + " · " + tone + " · " + rootObj.monetColor
-                            }
-                            color: "#888"
-                            font.pixelSize: 10
-                        }
-                        GridLayout {
-                            Layout.fillWidth: true
-                            columns: 10
-                            rowSpacing: 8
-                            columnSpacing: 8
-                            Repeater {
-                                model: rootObj.monetColors
-                                Rectangle {
-                                    width: 28
-                                    height: 28
-                                    radius: 6
-                                    color: modelData
-                                    border.width: root.selectedMonetIndex === index ? 2 : 0
-                                    border.color: "#fff"
-                                    MouseArea {
-                                        anchors.fill: parent
-                                        onClicked: {
-                                            root.selectedMonetIndex = index
-                                            rootObj.setMonetColor(modelData)
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                        flat: true
+                        enabled: rootObj.deviceConnected && !rootObj.syncing
+                        text: rootObj.syncing ? "正在同步配色…" : "刷新手机配色"
+                        icon.source: "file:svg/refresh-cw-svgrepo-com.svg"
+                        icon.color: root.tones.primary
+                        Material.foreground: root.tones.primary
+                        onClicked: rootObj.refreshColors()
                     }
 
                     // MCP Server - 折叠抽屉
@@ -1138,8 +1045,9 @@ ApplicationWindow {
                                     Rectangle {
                                         anchors.fill: parent
                                         radius: 14
-                                        color: rootObj.folderColor
-                                        Image {
+                                        color: root.tones.primary_container
+                                        Impl.IconImage {
+                                            color: root.tones.on_primary_container
                                             anchors.centerIn: parent
                                             width: 15
                                             height: 15
@@ -1149,7 +1057,7 @@ ApplicationWindow {
                                 }
                                 Label {
                                     text: "网络"
-                                    color: "#888"
+                                    color: root.tones.on_surface_variant
                                     font.pixelSize: 11
                                     Layout.fillWidth: true
                                 }
@@ -1158,7 +1066,7 @@ ApplicationWindow {
                                     width: 8
                                     height: 8
                                     radius: 4
-                                    color: rootObj.mcpRunning ? "#4caf50" : "#888"
+                                    color: rootObj.mcpRunning ? root.tones.primary : root.tones.on_surface_variant
                                 }
                             // 展开/收起箭头 - 放最右边
                             Image {
@@ -1190,7 +1098,7 @@ ApplicationWindow {
                                 spacing: 6
                                 Label {
                                     text: rootObj.mcpRunning ? "运行中（端口 " + rootObj.mcpPort + "）" : "未启动"
-                                    color: root.Material.theme === Material.Dark ? "#eee" : "#111"
+                                    color: root.tones.on_surface
                                     font.pixelSize: 12
                                 }
                             }
@@ -1208,12 +1116,12 @@ ApplicationWindow {
                                     spacing: 6
                                     Label {
                                         text: "SSE 地址（点击复制）"
-                                        color: "#888"
+                                        color: root.tones.on_surface_variant
                                         font.pixelSize: 10
                                     }
                                     Label {
                                         text: rootObj.mcpUrl
-                                        color: root.Material.theme === Material.Dark ? "#6fd3c4" : "#00796b"
+                                        color: root.tones.primary
                                         font.pixelSize: 10
                                     }
                                 }
@@ -1228,14 +1136,14 @@ ApplicationWindow {
                                     anchors.fill: parent
                                     hoverEnabled: true
                                     onContainsMouseChanged: {
-                                        mcpBtn.color = containsMouse ? (root.Material.theme === Material.Dark ? "#333" : "#e0e0e0") : "transparent"
+                                        mcpBtn.color = containsMouse ? (root.tones.surface_container_high) : "transparent"
                                     }
                                     onClicked: rootObj.toggleMcp()
                                 }
                                 Label {
                                     anchors.centerIn: parent
                                     text: rootObj.mcpRunning ? "停止 MCP Server" : "启动 MCP Server"
-                                    color: root.Material.theme === Material.Dark ? "#eee" : "#333"
+                                    color: root.tones.on_surface
                                     font.pixelSize: 14
                                 }
                             }
@@ -1254,7 +1162,7 @@ ApplicationWindow {
                             anchors.fill: parent
                             hoverEnabled: true
                             onContainsMouseChanged: {
-                                aboutBtn.color = containsMouse ? (root.Material.theme === Material.Dark ? "#333" : "#e0e0e0") : "transparent"
+                                aboutBtn.color = containsMouse ? (root.tones.surface_container_high) : "transparent"
                             }
                             onClicked: aboutOpen = true
                         }
@@ -1266,8 +1174,9 @@ ApplicationWindow {
                             width: 24
                             height: 24
                             radius: 12
-                            color: rootObj.folderColor
-                            Image {
+                            color: root.tones.primary_container
+                            Impl.IconImage {
+                                color: root.tones.on_primary_container
                                 anchors.centerIn: parent
                                 width: 16
                                 height: 16
@@ -1279,13 +1188,13 @@ ApplicationWindow {
                             anchors.leftMargin: 52  // 图标24 + margin16 + 间距12 = 52
                             anchors.verticalCenter: parent.verticalCenter
                             text: "致谢人员"
-                            color: root.Material.theme === Material.Dark ? "#eee" : "#333"
+                            color: root.tones.on_surface
                             font.pixelSize: 14
                         }
                     }
 
                     Item { Layout.fillHeight: true }
-                    Label { text: "双栏文件浏览器 · adb root"; color: "#666"; font.pixelSize: 10 }
+                    Label { text: "双栏文件浏览器 · adb root"; color: root.tones.on_surface_variant; font.pixelSize: 10 }
                 }
             }
         }
@@ -1296,7 +1205,7 @@ ApplicationWindow {
         anchors.fill: parent
         visible: !rootObj.deviceConnected
         z: 100
-        color: root.Material.theme === Material.Dark ? "#1e1e1e" : "#f5f5f5"
+        color: root.tones.surface_container
         ColumnLayout {
             anchors.centerIn: parent
             spacing: 24
@@ -1306,13 +1215,13 @@ ApplicationWindow {
                 width: 80
                 height: 80
                 radius: 40
-                color: root.Material.theme === Material.Dark ? "#333" : "#e0e0e0"
+                color: root.tones.surface_container_high
                 Label {
                     anchors.centerIn: parent
                     text: "USB"
                     font.pixelSize: 24
                     font.bold: true
-                    color: "#6fd3c4"
+                    color: root.tones.primary
                 }
             }
             Label {
@@ -1320,12 +1229,12 @@ ApplicationWindow {
                 text: "设备已断开"
                 font.pixelSize: 20
                 font.bold: true
-                color: root.Material.theme === Material.Dark ? "#eee" : "#111"
+                color: root.tones.on_surface
             }
             Label {
                 Layout.alignment: Qt.AlignHCenter
                 text: "USB 已拔出\n重新插入后自动恢复"
-                color: "#888"
+                color: root.tones.on_surface_variant
                 font.pixelSize: 14
                 horizontalAlignment: Label.AlignHCenter
             }
@@ -1339,7 +1248,7 @@ ApplicationWindow {
                         width: 10
                         height: 10
                         radius: 5
-                        color: "#6fd3c4"
+                        color: root.tones.primary
                         opacity: 0.3
                         property int dotIndex: index
                         SequentialAnimation on opacity {
@@ -1384,9 +1293,9 @@ ApplicationWindow {
             anchors.right: parent.right
             anchors.bottom: parent.bottom
             height: 400
-            color: root.Material.theme === Material.Dark ? "#1e1e1e" : "#f5f5f5"
+            color: root.tones.surface_container
             border.width: 1
-            border.color: root.Material.theme === Material.Dark ? "#444" : "#ddd"
+            border.color: root.tones.outline_variant
 
             // 入场动画 - 从底部滑入
             Behavior on y {
@@ -1406,7 +1315,7 @@ ApplicationWindow {
                         text: "书签"
                         font.pixelSize: 16
                         font.bold: true
-                        color: root.Material.theme === Material.Dark ? "#eee" : "#111"
+                        color: root.tones.on_surface
                     }
                     Item { Layout.fillWidth: true }
                     Button {
@@ -1440,12 +1349,12 @@ ApplicationWindow {
                         width: historyBtnLabel.implicitWidth + 16
                         height: 28
                         radius: 14
-                        color: currentBookmarkGroup === "历史" ? rootObj.monetColor : (root.Material.theme === Material.Dark ? "#333" : "#e0e0e0")
+                        color: currentBookmarkGroup === "历史" ? root.tones.primary : (root.tones.surface_container_high)
                         Label {
                             id: historyBtnLabel
                             anchors.centerIn: parent
                             text: "历史"
-                            color: currentBookmarkGroup === "历史" ? "#fff" : (root.Material.theme === Material.Dark ? "#eee" : "#333")
+                            color: currentBookmarkGroup === "历史" ? root.tones.on_primary : (root.tones.on_surface)
                             font.pixelSize: 12
                         }
                         MouseArea {
@@ -1458,12 +1367,12 @@ ApplicationWindow {
                         width: groupButton.implicitWidth + 16
                         height: 28
                         radius: 14
-                        color: currentBookmarkGroup === "全部" ? rootObj.monetColor : (root.Material.theme === Material.Dark ? "#333" : "#e0e0e0")
+                        color: currentBookmarkGroup === "全部" ? root.tones.primary : (root.tones.surface_container_high)
                         Label {
                             id: groupButton
                             anchors.centerIn: parent
                             text: "全部"
-                            color: currentBookmarkGroup === "全部" ? "#fff" : (root.Material.theme === Material.Dark ? "#eee" : "#333")
+                            color: currentBookmarkGroup === "全部" ? root.tones.on_primary : (root.tones.on_surface)
                             font.pixelSize: 12
                         }
                         MouseArea {
@@ -1478,12 +1387,12 @@ ApplicationWindow {
                             width: groupBtnLabel.implicitWidth + 16
                             height: 28
                             radius: 14
-                            color: currentBookmarkGroup === modelData ? rootObj.monetColor : (root.Material.theme === Material.Dark ? "#333" : "#e0e0e0")
+                            color: currentBookmarkGroup === modelData ? root.tones.primary : (root.tones.surface_container_high)
                             Label {
                                 id: groupBtnLabel
                                 anchors.centerIn: parent
                                 text: modelData
-                                color: currentBookmarkGroup === modelData ? "#fff" : (root.Material.theme === Material.Dark ? "#eee" : "#333")
+                                color: currentBookmarkGroup === modelData ? root.tones.on_primary : (root.tones.on_surface)
                                 font.pixelSize: 12
                             }
                             MouseArea {
@@ -1537,13 +1446,13 @@ ApplicationWindow {
                                 spacing: 2
                                 Label {
                                     text: modelData.name
-                                    color: root.Material.theme === Material.Dark ? "#eee" : "#111"
+                                    color: root.tones.on_surface
                                     elide: Label.ElideRight
                                     Layout.fillWidth: true
                                 }
                                 Label {
                                     text: modelData.note || modelData.path
-                                    color: "#888"
+                                    color: root.tones.on_surface_variant
                                     font.pixelSize: 10
                                     elide: Label.ElideRight
                                     Layout.fillWidth: true
@@ -1551,7 +1460,7 @@ ApplicationWindow {
                             }
                             Label {
                                 text: modelData.group
-                                color: "#6fd3c4"
+                                color: root.tones.primary
                                 font.pixelSize: 10
                             }
                         }
@@ -1559,14 +1468,14 @@ ApplicationWindow {
                     Text {
                         anchors.centerIn: parent
                         text: "暂无书签"
-                        color: "#888"
+                        color: root.tones.on_surface_variant
                         visible: rootObj.bookmarks.length === 0
                     }
                 }
 
                 Label {
                     text: "提示：右键书签编辑备注/移动分组/删除"
-                    color: "#888"
+                    color: root.tones.on_surface_variant
                     font.pixelSize: 10
                 }
             }
@@ -1585,7 +1494,7 @@ ApplicationWindow {
             anchors.top: parent.top
             anchors.bottom: parent.bottom
             width: 240
-            color: root.Material.theme === Material.Dark ? "#1e1e1e" : "#f5f5f5"
+            color: root.tones.surface_container
             z: 11
             MouseArea { anchors.fill: parent }  // 拦截点击，防止穿透到scrim
             ColumnLayout {
@@ -1593,7 +1502,7 @@ ApplicationWindow {
                 spacing: 0
                 Label {
                     text: "工具"; font.bold: true
-                    color: root.Material.theme === Material.Dark ? "#eee" : "#111"
+                    color: root.tones.on_surface
                     padding: 16
                 }
                 ItemDelegate {
@@ -1631,9 +1540,9 @@ ApplicationWindow {
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottomMargin: 60
         radius: 20
-        color: "#cc000000"
+        color: root.tones.on_surface
         visible: false
-        Label { id: toastLabel; anchors.centerIn: parent; color: "white"; padding: 10 }
+        Label { id: toastLabel; anchors.centerIn: parent; color: root.tones.surface; padding: 10 }
         function open() { toast.visible = true; toastAnim.restart() }
         SequentialAnimation {
             id: toastAnim
@@ -1662,9 +1571,9 @@ ApplicationWindow {
             anchors.bottom: parent.bottom
             width: 360
             z: 1  // 比遮罩的 MouseArea 高
-            color: root.Material.theme === Material.Dark ? "#1e1e1e" : "#f5f5f5"
+            color: root.tones.surface_container
             border.width: 1
-            border.color: root.Material.theme === Material.Dark ? "#444" : "#ddd"
+            border.color: root.tones.outline_variant
             // 面板内部拦截所有点击事件，不让冒泡到遮罩
             MouseArea {
                 anchors.fill: parent
@@ -1683,7 +1592,7 @@ ApplicationWindow {
                         text: "致谢"
                         font.bold: true
                         font.pixelSize: 18
-                        color: root.Material.theme === Material.Dark ? "#eee" : "#111"
+                        color: root.tones.on_surface
                     }
                     Item { Layout.fillWidth: true }
                     Button {
@@ -1702,7 +1611,7 @@ ApplicationWindow {
                         text: "感谢以下人员的帮助"
                         font.pixelSize: 14
                         font.bold: true
-                        color: root.Material.theme === Material.Dark ? "#ccc" : "#333"
+                        color: root.tones.on_surface
                     }
 
                     ColumnLayout {
@@ -1711,45 +1620,45 @@ ApplicationWindow {
                         Label {
                             text: "• 豆包"
                             font.pixelSize: 13
-                            color: root.Material.theme === Material.Dark ? "#bbb" : "#555"
+                            color: root.tones.on_surface_variant
                         }
                         Label {
                             text: "   提供Ui和排版多处优化"
                             font.pixelSize: 11
-                            color: "#888"
+                            color: root.tones.on_surface_variant
                         }
 
                         Label {
                             text: "• DeepSeek"
                             font.pixelSize: 13
-                            color: root.Material.theme === Material.Dark ? "#bbb" : "#555"
+                            color: root.tones.on_surface_variant
                         }
                         Label {
                             text: "    核心功能等多处实现"
                             font.pixelSize: 11
-                            color: "#888"
+                            color: root.tones.on_surface_variant
                         }
 
                         Label {
                             text: "• 智普"
                             font.pixelSize: 13
-                            color: root.Material.theme === Material.Dark ? "#bbb" : "#555"
+                            color: root.tones.on_surface_variant
                         }
                         Label {
                             text: "    核心功能等多处实现"
                             font.pixelSize: 11
-                            color: "#888"
+                            color: root.tones.on_surface_variant
                         }
 
                         Label {
                             text: "• dania nxd"
                             font.pixelSize: 13
-                            color: root.Material.theme === Material.Dark ? "#bbb" : "#555"
+                            color: root.tones.on_surface_variant
                         }
                         Label {
                             text: "    担主要开发和测试者"
                             font.pixelSize: 11
-                            color: "#888"
+                            color: root.tones.on_surface_variant
                         }
                     }
 
@@ -1891,6 +1800,7 @@ ApplicationWindow {
         }
         MenuItem {
             text: "删除"
+            Material.foreground: root.tones.error
             onTriggered: {
                 rowMenu.used = true
                 deleteLabel.text = rowMenu.isDir
@@ -2009,7 +1919,7 @@ ApplicationWindow {
             // 提示文字
             Label {
                 text: "请选择执行模式"
-                color: "#888"
+                color: root.tones.on_surface_variant
                 font.pixelSize: 14
             }
             // 选项
@@ -2082,19 +1992,19 @@ ApplicationWindow {
                 columnSpacing: 12
                 rowSpacing: 6
                 Layout.fillWidth: true
-                Label { text: "名称:"; color: "#888" }
+                Label { text: "名称:"; color: root.tones.on_surface_variant }
                 Label { text: (fileInfo || {}).name || ""; Layout.fillWidth: true; elide: Label.ElideMiddle }
-                Label { text: "路径:"; color: "#888" }
+                Label { text: "路径:"; color: root.tones.on_surface_variant }
                 Label { text: (fileInfo || {}).path || ""; Layout.fillWidth: true; elide: Label.ElideMiddle; font.pixelSize: 10 }
-                Label { text: "类型:"; color: "#888" }
+                Label { text: "类型:"; color: root.tones.on_surface_variant }
                 Label { text: (fileInfo || {}).type || "" }
-                Label { text: "大小:"; color: "#888" }
+                Label { text: "大小:"; color: root.tones.on_surface_variant }
                 Label { text: (fileInfo || {}).size_str || "" }
-                Label { text: "修改时间:"; color: "#888" }
+                Label { text: "修改时间:"; color: root.tones.on_surface_variant }
                 Label { text: (fileInfo || {}).mtime || "" }
-                Label { text: "所有者:"; color: "#888" }
+                Label { text: "所有者:"; color: root.tones.on_surface_variant }
                 Label { text: (fileInfo || {}).owner || "" }
-                Label { text: "用户组:"; color: "#888" }
+                Label { text: "用户组:"; color: root.tones.on_surface_variant }
                 Label { text: (fileInfo || {}).group || "" }
             }
 
@@ -2102,11 +2012,11 @@ ApplicationWindow {
             Rectangle {
                 Layout.fillWidth: true
                 height: 1
-                color: root.Material.theme === Material.Dark ? "#444" : "#ddd"
+                color: root.tones.outline_variant
             }
 
             // 权限编辑
-            Label { text: "权限"; color: "#888"; font.pixelSize: 11 }
+            Label { text: "权限"; color: root.tones.on_surface_variant; font.pixelSize: 11 }
             GridLayout {
                 columns: 4
                 columnSpacing: 16
@@ -2115,24 +2025,24 @@ ApplicationWindow {
 
                 // 表头
                 Item {}
-                Label { text: "读"; color: "#888"; font.pixelSize: 10; Layout.alignment: Qt.AlignHCenter }
-                Label { text: "写"; color: "#888"; font.pixelSize: 10; Layout.alignment: Qt.AlignHCenter }
-                Label { text: "执行"; color: "#888"; font.pixelSize: 10; Layout.alignment: Qt.AlignHCenter }
+                Label { text: "读"; color: root.tones.on_surface_variant; font.pixelSize: 10; Layout.alignment: Qt.AlignHCenter }
+                Label { text: "写"; color: root.tones.on_surface_variant; font.pixelSize: 10; Layout.alignment: Qt.AlignHCenter }
+                Label { text: "执行"; color: root.tones.on_surface_variant; font.pixelSize: 10; Layout.alignment: Qt.AlignHCenter }
 
                 // 所有者
-                Label { text: "所有者:"; color: "#888" }
+                Label { text: "所有者:"; color: root.tones.on_surface_variant }
                 CheckBox { id: chkUserR; checked: (fileInfo || {}).user_r || false }
                 CheckBox { id: chkUserW; checked: (fileInfo || {}).user_w || false }
                 CheckBox { id: chkUserX; checked: (fileInfo || {}).user_x || false }
 
                 // 用户组
-                Label { text: "用户组:"; color: "#888" }
+                Label { text: "用户组:"; color: root.tones.on_surface_variant }
                 CheckBox { id: chkGroupR; checked: (fileInfo || {}).group_r || false }
                 CheckBox { id: chkGroupW; checked: (fileInfo || {}).group_w || false }
                 CheckBox { id: chkGroupX; checked: (fileInfo || {}).group_x || false }
 
                 // 其他
-                Label { text: "其他:"; color: "#888" }
+                Label { text: "其他:"; color: root.tones.on_surface_variant }
                 CheckBox { id: chkOtherR; checked: (fileInfo || {}).other_r || false }
                 CheckBox { id: chkOtherW; checked: (fileInfo || {}).other_w || false }
                 CheckBox { id: chkOtherX; checked: (fileInfo || {}).other_x || false }
@@ -2146,7 +2056,7 @@ ApplicationWindow {
                     var o = (chkOtherR.checked ? 4 : 0) + (chkOtherW.checked ? 2 : 0) + (chkOtherX.checked ? 1 : 0)
                     return "当前权限: " + u + g + o
                 }
-                color: "#6fd3c4"
+                color: root.tones.primary
                 font.pixelSize: 10
             }
         }
@@ -2176,6 +2086,7 @@ ApplicationWindow {
         }
         MenuItem {
             text: "删除"
+            Material.foreground: root.tones.error
             onTriggered: rootObj.removeBookmarkByPath(bookmarkMenu.currentPath)
         }
     }
