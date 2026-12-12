@@ -11,3 +11,24 @@ __pycache__/
 *.log
 /.vscode/
 /.kilo/
+
+# Local handoff, legacy UI and generated build specs
+/HANDOFF.md
+/ui.py
+/_ui.qml
+/*.spec
+
+# Icons unused by main.qml
+/svg/alt-cross-window-svgrepo-com.svg
+/svg/alt-cross-window-svgrepo-com_white.svg
+/svg/browser-svgrepo-com.svg
+/svg/certificate-svgrepo-com.svg
+/svg/certificate-svgrepo-com_white.svg
+/svg/cloud-svgrepo-com.svg
+/svg/file-contract-svgrepo-com.svg
+/svg/file-contract-svgrepo-com_white.svg
+/svg/moon-alt-svgrepo-com.svg
+/svg/sparkles-svgrepo-com.svg
+/svg/sparkles-svgrepo-com_white.svg
+/svg/sunlight-svgrepo-com_white.svg
+/svg/users-svgrepo-com.svg
