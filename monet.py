@@ -55,7 +55,7 @@ def read_scheme(adb, serial):
 
     sdk = int(shell("getprop ro.build.version.sdk"))
     if sdk < 31:
-        raise ValueError("Android 12 以下无系统动态色")
+        return None  # Android 11 及以下沿用缓存或内置主题
 
     for modern in ([True, False] if sdk >= 34 else [False]):
         keys = {}

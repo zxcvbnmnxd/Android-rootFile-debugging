@@ -6,6 +6,7 @@ from __future__ import annotations
 import os
 import sys
 
+import shiboken6
 from PySide6.QtCore import QUrl, qInstallMessageHandler
 from PySide6.QtGui import QGuiApplication, QIcon
 from PySide6.QtQml import QQmlApplicationEngine
@@ -31,6 +32,7 @@ def main():
     from PySide6.QtQuickControls2 import QQuickStyle
     QQuickStyle.setStyle("Material")
     app = QGuiApplication(sys.argv)
+    app.setApplicationVersion("2.0.0")
 
     # Windows 任务栏设置：设置 AppUserModelID，让任务栏显示自定义图标，而不是 Python 图标
     if sys.platform == "win32":
@@ -47,6 +49,7 @@ def main():
         app.setWindowIcon(QIcon(icon_path))
 
     bridge = Bridge()
+    app.aboutToQuit.connect(bridge.shutdown)
 
     # 想一启动就带 MCP Server：设 DSH_MCP_AUTOSTART=1（等价于点侧边栏那个"启动 MCP Server"）
     if os.environ.get("DSH_MCP_AUTOSTART") == "1":
@@ -74,12 +77,17 @@ def main():
           f"(设备={'已连接' if bridge.deviceConnected else '未连接'})", flush=True)
 
     qml_path = get_resource_path("main.qml")
-    engine.load(QUrl.fromLocalFile(qml_path))
-
-    if not engine.rootObjects():
-        print("FAILED to load QML", flush=True)
-        sys.exit(-1)
-    sys.exit(app.exec())
+    try:
+        engine.load(QUrl.fromLocalFile(qml_path))
+        if not engine.rootObjects():
+            print("FAILED to load QML", flush=True)
+            sys.exit(-1)
+        sys.exit(app.exec())
+    finally:
+        bridge.shutdown()
+        # 先销毁 QML 绑定，此时上下文引用的三个 Python 对象仍然存活。
+        shiboken6.delete(engine)
+        del app._dsh_refs
 
 
 if __name__ == "__main__":

@@ -16,10 +16,12 @@ import time
 from pathlib import Path, PurePosixPath
 
 import monet
+from device_link import DeviceLink, endpoint
 
-from PySide6.QtCore import QObject, QUrl, Property, Signal, Slot
+from PySide6.QtCore import QObject, QUrl, Property, Signal, Slot, Qt, QProcess
 
-from adb_bridge import AdbBridge
+from adb_bridge import AdbBridge, NO_WINDOW
+from PySide6.QtGui import QCursor, QDesktopServices, QGuiApplication
 
 # 资源路径（兼容打包环境）
 def get_resource_path(relative_path):
@@ -31,7 +33,11 @@ def get_resource_path(relative_path):
 def get_user_data_dir():
     if hasattr(sys, '_MEIPASS'):
         # 打包后，用户数据放在 exe 同目录
-        return os.path.dirname(sys.executable)
+        if sys.platform == "win32":
+            return os.path.dirname(sys.executable)
+        from PySide6.QtCore import QStandardPaths
+        return os.path.join(QStandardPaths.writableLocation(
+            QStandardPaths.StandardLocation.GenericDataLocation), "DnyManager")
     return os.path.dirname(os.path.abspath(__file__))
 
 # 图片缓存目录
@@ -227,6 +233,7 @@ class Panel(QObject):
 class Bridge(QObject):
     """root 暴露给 QML。"""
 
+    programOutput = Signal(str, bool)
     fileOpened = Signal(str, str, bool)   # path, content, 是否被截断（只读预览）
     imageOpened = Signal(str)  # local path
     themeChanged = Signal(str)
@@ -234,6 +241,7 @@ class Bridge(QObject):
     toastMessage = Signal(str)
     uploadFinished = Signal(str, bool, str)  # panelName, ok, message
     mcpStatusChanged = Signal(bool)
+    _mcpEnded = Signal(str)
     memInfoChanged = Signal()
     dragReady = Signal(str)  # 拖拽准备完成，参数是本地文件路径
     ctrlDownChanged = Signal(bool)  # Ctrl 键按下/松开（QML 用它启用拖拽）
@@ -260,23 +268,33 @@ class Bridge(QObject):
 
     def __init__(self):
         super().__init__()
+        self._shutdown_lock = threading.RLock()
+        self._closing = False
         self.bridge = AdbBridge()
         self._device_connected = False
-        # 检测设备，保存 serial
+        self.bridge.require_selection = True
+        self.link = DeviceLink(self.bridge.adb_path, self._cache_path.with_name("trusted_link.json"))
+        self._program = None
+        self._polling = False
+        self._pending_link = None
+        self._link_busy = False
+        self._link_message = ""
+        self._device_list = []
+        self._linkDone.connect(self._apply_link)
         try:
-            self.bridge.serial = self.bridge.check_device()
-            self._device_connected = True
-        except Exception as e:
-            print("设备检测失败:", e)
-            self.bridge.serial = None
+            self.bridge.serial = self.link.poll(None, automatic=False)
+            self._device_connected = bool(self.bridge.serial)
+        except Exception as exc:
+            self._link_message = str(exc)
         self.left = Panel(self.bridge, "left")
         self.right = Panel(self.bridge, "right")
         self._panels = {"left": self.left, "right": self.right}
         self._active = "left"
         self._theme = "dark"
+        self._mcpEnded.connect(self._on_mcp_end)
         self._mcp_running = False
         self._mcp_thread = None
-        self._mcp_loop = None
+        self._mcp_server = None
         self._mem_total = 0
         self._mem_available = 0
         self._schemes = monet.load_cache(self._cache_path)
@@ -321,9 +339,10 @@ class Bridge(QObject):
         self.left._openFile = self._openFile
         self.right._openFile = self._openFile
         # 定时检测设备连接
-        self._device_timer = threading.Timer(2.0, self._check_device)
-        self._device_timer.daemon = True
-        self._device_timer.start()
+        self._device_timer = QTimer(self)
+        self._device_timer.timeout.connect(lambda: self.linkAction("poll", "", 0))
+        self._device_timer.start(1500)
+        QTimer.singleShot(300, lambda: self.linkAction("poll", "", 0))
         # 定时刷新内存信息
         self._mem_timer = threading.Timer(5.0, self._refresh_mem)
         self._mem_timer.daemon = True
@@ -342,6 +361,32 @@ class Bridge(QObject):
         self._sweep_timer = threading.Timer(4.0, self.sweepStalePhoneTemps)
         self._sweep_timer.daemon = True
         self._sweep_timer.start()
+
+    def _notify(self, name, *args):
+        # 与 shutdown 串行化，避免检查对象之后、emit 之前 Qt 已销毁信号源。
+        with self._shutdown_lock:
+            if not self._closing:
+                getattr(self, name).emit(*args)
+
+    @Slot()
+    def shutdown(self):
+        with self._shutdown_lock:
+            if self._closing:
+                return
+            self._closing = True
+            self._mem_timer.cancel()
+            self._sweep_timer.cancel()
+        for timer in (self._device_timer, self._dock_timer,
+                      self._gesture_watchdog, self._drag_watchdog):
+            timer.stop()
+        QGuiApplication.instance().removeEventFilter(self)
+        self._drag_cancel = True
+        pull = self._pull_proc
+        if pull and pull.poll() is None:
+            pull.terminate()
+        self._stop_mcp()
+        if self._mcp_thread and self._mcp_thread.is_alive():
+            self._mcp_thread.join(timeout=1)
 
     # ---- Ctrl 键全局跟踪 ----
 
@@ -490,9 +535,9 @@ class Bridge(QObject):
                     tmp = f"/sdcard/.tmp_thumb_{abs(hash(path))}.tmp"
                     self.bridge.exec_shell(f"su -c {shlex.quote(f'cp {shlex.quote(path)} {tmp} && chmod 644 {tmp}')}", timeout=15)
                     cmd = self.bridge._base() + ["pull", tmp, local]
-                    subprocess.run(cmd, capture_output=True, timeout=60, check=True, creationflags=subprocess.CREATE_NO_WINDOW)
+                    subprocess.run(cmd, capture_output=True, timeout=60, check=True, creationflags=NO_WINDOW)
                     self.bridge.exec_shell(f"rm -f {tmp}", timeout=5)
-                self.imageOpened.emit("file:///" + local.replace("\\", "/"))
+                self.imageOpened.emit(QUrl.fromLocalFile(local).toString())
                 return
             except Exception as e:
                 print("image pull error:", e)
@@ -505,10 +550,11 @@ class Bridge(QObject):
                     tmp = f"/sdcard/.tmp_media_{abs(hash(path))}.tmp"
                     self.bridge.exec_shell(f"su -c {shlex.quote(f'cp {shlex.quote(path)} {tmp} && chmod 644 {tmp}')}", timeout=15)
                     cmd = self.bridge._base() + ["pull", tmp, local]
-                    subprocess.run(cmd, capture_output=True, timeout=120, check=True, creationflags=subprocess.CREATE_NO_WINDOW)
+                    subprocess.run(cmd, capture_output=True, timeout=120, check=True, creationflags=NO_WINDOW)
                     self.bridge.exec_shell(f"rm -f {tmp}", timeout=5)
                 # 用系统默认播放器打开
-                os.startfile(local)
+                if not QDesktopServices.openUrl(QUrl.fromLocalFile(local)):
+                    raise OSError("系统找不到可用的播放器")
                 self.toastMessage.emit(f"已打开: {os.path.basename(path)}")
                 return
             except Exception as e:
@@ -561,7 +607,10 @@ class Bridge(QObject):
 
     @Slot(str, str, bool)
     def runFile(self, panelName: str, name: str, useRoot: bool = True):
-        """执行文件，打开新的 cmd 窗口实时显示输出"""
+        """通过 Qt 子进程显示输出，避免由本机命令解释器解析文件名。"""
+        if self._program is not None:
+            self.toastMessage.emit("已有程序正在运行")
+            return
         panel = self._panel(panelName)
         if not panel or not name or name == "..":
             return
@@ -570,17 +619,33 @@ class Bridge(QObject):
             # 先加执行权限
             self.bridge.exec_shell(f"chmod +x {shlex.quote(target)}", timeout=10)
 
-            # 拼接 adb shell 命令
+            import codecs
+            cmd = shlex.quote(target)
             if useRoot:
-                inner_cmd = f"su -c {shlex.quote(target + ' 2>&1')}"
-            else:
-                inner_cmd = f"{target} 2>&1"
+                cmd = "su -c " + shlex.quote(cmd)
+            adb, *args = self.bridge._base()
+            proc = QProcess(self)
+            proc.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
+            decoder = codecs.getincrementaldecoder("utf-8")("replace")
 
-            # 打开新的 cmd 窗口执行，实时显示输出
-            adb_cmd = f'start "运行: {name}" cmd /k "{self.bridge.adb_path} -s {self.bridge.serial} shell {inner_cmd}"'
-            os.system(adb_cmd)
+            def output():
+                self.programOutput.emit(decoder.decode(bytes(proc.readAllStandardOutput())), False)
 
-            self.toastMessage.emit(f"已在新窗口执行: {name}")
+            def finish(message):
+                if self._program is proc:
+                    output()
+                    self.programOutput.emit(decoder.decode(b"", final=True) + "\n" + message, False)
+                    self._program = None
+                    proc.deleteLater()
+
+            proc.readyReadStandardOutput.connect(output)
+            proc.finished.connect(lambda code, status: finish(f"进程已退出，返回码 {code}"))
+            proc.errorOccurred.connect(lambda err: finish(proc.errorString())
+                                       if err == QProcess.ProcessError.FailedToStart else None)
+            self._program = proc
+            self.programOutput.emit(name + "\n", True)
+            proc.start(adb, args + ["shell", cmd])
+            proc.closeWriteChannel()
         except Exception as e:
             self.toastMessage.emit(f"执行失败: {e}")
 
@@ -699,13 +764,10 @@ class Bridge(QObject):
                 lp = u.toLocalFile()
             else:
                 lp = str(u)
-                if lp.startswith("file:///"):
-                    lp = lp[len("file:///"):]
-                elif lp.startswith("file://"):
-                    lp = lp[len("file://"):]
-            if lp and not lp.startswith("/") and len(lp) > 1 and lp[1] != ":":
-                # 可能是未解码的 file URL
-                lp = QUrl(u if isinstance(u, str) else u.toString()).toLocalFile()
+                if lp.startswith("file:"):
+                    lp = QUrl(lp).toLocalFile()
+                elif not os.path.isabs(lp):
+                    continue
             if lp:
                 # 忽略"本程序自己拖出去"的暂存载荷（那是 app→PC 方向的东西，
                 # 万一松手又落回自己窗口，不该再往手机传一份）
@@ -725,13 +787,11 @@ class Bridge(QObject):
                 self._upload_any(panel_name, lp, subdir)
         except Exception as e:
             err = str(e)
-        panel = self._panel(panel_name)
-        if panel:
-            panel.refresh()
+        # 由 QML 的 onUploadFinished 在主线程刷新面板。
         if err:
-            self.uploadFinished.emit(panel_name, False, f"上传失败: {err}")
+            self._notify("uploadFinished", panel_name, False, f"上传失败: {err}")
         else:
-            self.uploadFinished.emit(panel_name, True, f"上传完成（{len(paths)} 项）")
+            self._notify("uploadFinished", panel_name, True, f"上传完成（{len(paths)} 项）")
 
     def _upload_any(self, panel_name: str, local_path: str, subdir: str = ""):
         panel = self._panel(panel_name)
@@ -758,7 +818,7 @@ class Bridge(QObject):
         remote = remote_dir.rstrip("/") + "/" + name
         size = os.path.getsize(local_path)
         # 提示里带上真实落点，方便确认"到底传哪去了"
-        self.toastMessage.emit(f"上传中: {name} → {remote_dir} ({Panel._fmt_size(size)})")
+        self._notify("toastMessage", f"上传中: {name} → {remote_dir} ({Panel._fmt_size(size)})")
         if size <= 512 * 1024:
             with open(local_path, "rb") as f:
                 self.bridge.write_file(remote, f.read())
@@ -827,25 +887,16 @@ class Bridge(QObject):
 
     @staticmethod
     def _leftButtonDown() -> bool:
-        """真实的物理左键状态。
-
-        不能用 QGuiApplication.mouseButtons()：那是 Qt 自己缓存的按键状态，指针离开本窗口后
-        就过期了（实测拖到资源管理器那边松手，Qt 还以为左键按着），用 Win32 查询才准。
-        """
-        import ctypes
-        return bool(ctypes.windll.user32.GetAsyncKeyState(0x01) & 0x8000)
+        if sys.platform == "win32":
+            # Qt 在指针离开窗口后可能保留上次的按键状态。
+            import ctypes
+            return bool(ctypes.windll.user32.GetAsyncKeyState(0x01) & 0x8000)
+        return bool(QGuiApplication.mouseButtons() & Qt.MouseButton.LeftButton)
 
     @staticmethod
     def _cursorPos():
-        """当前光标的屏幕坐标（物理像素）"""
-        import ctypes
-
-        class POINT(ctypes.Structure):
-            _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
-
-        pt = POINT()
-        ctypes.windll.user32.GetCursorPos(ctypes.byref(pt))
-        return int(pt.x), int(pt.y)
+        point = QCursor.pos()
+        return point.x(), point.y()
 
     # ---- dock 工具条上滑手势：Py 侧检测 ----
     #
@@ -954,11 +1005,11 @@ class Bridge(QObject):
             try:
                 self._drag_label = (f"正在准备 {nm}（{i}/{total}）…" if total > 1
                                     else f"正在准备 {nm}…")
-                self.dragInfoChanged.emit()
+                self._notify("dragInfoChanged")
                 rp = panel.fullPath(nm)
                 local = os.path.join(CACHE_DIR, rp.replace("/", "_").replace(":", "_"))
                 if not os.path.exists(local):
-                    self.toastMessage.emit(f"正在从手机取 {nm} …")
+                    self._notify("toastMessage", f"正在从手机取 {nm} …")
                     self._pullToCache(rp, local)
                 dest = os.path.join(drag_dir, nm)
                 self._copy_payload(local, dest)
@@ -974,9 +1025,9 @@ class Bridge(QObject):
             return
         if files:
             label = files[0][0] if len(files) == 1 else f"{files[0][0]} 等 {len(files)} 个文件"
-            self.dragPrepDone.emit(files, label)
+            self._notify("dragPrepDone", files, label)
         else:
-            self.dragPrepFailed.emit(error or "没有可拖拽的文件")
+            self._notify("dragPrepFailed", error or "没有可拖拽的文件")
 
     def _pullToCache(self, remote: str, local: str):
         """把手机上的东西拉到本地缓存。
@@ -1195,7 +1246,7 @@ class Bridge(QObject):
 
     @Property(str, constant=True)
     def mcpUrl(self):
-        return f"http://127.0.0.1:{self.MCP_PORT}/sse"
+        return f"http://127.0.0.1:{self.MCP_PORT}/mcp"
 
     @Property(int, constant=True)
     def mcpPort(self):
@@ -1220,7 +1271,7 @@ class Bridge(QObject):
 
     def _start_sync(self, manual):
         serial = self.bridge.serial
-        if self._syncing or not serial:
+        if self._closing or self._syncing or not serial:
             return
         self._syncing = True
         self.syncingChanged.emit()
@@ -1231,7 +1282,7 @@ class Bridge(QObject):
             except (ValueError, OSError, subprocess.SubprocessError) as exc:
                 print("读取动态配色失败:", exc)
                 data = None
-            self._schemeReady.emit(serial, data, manual)
+            self._notify("_schemeReady", serial, data, manual)
 
         threading.Thread(target=fetch, daemon=True).start()
 
@@ -1262,6 +1313,8 @@ class Bridge(QObject):
             self._start_mcp()
 
     def _start_mcp(self):
+        if self._mcp_server:
+            return
         try:
             import mcp_server
             # 把 mcp_server 里的 bridge 换成主程序的 bridge，直接用同一个
@@ -1273,40 +1326,44 @@ class Bridge(QObject):
             # 只绑 127.0.0.1，外部连不进来；_register_unsafe 是幂等的，反复启停没关系。
             mcp_server._register_unsafe(set(mcp_server.UNSAFE_GROUPS))
 
-            # 在后台线程里跑 MCP server（asyncio）
-            import asyncio
-            self._mcp_loop = None
+            from PySide6.QtCore import QTimer
+            server = mcp_server.local_http_server(self.MCP_PORT)
+            self._mcp_server = server
+
             def run_mcp():
-                self._mcp_loop = asyncio.new_event_loop()
-                asyncio.set_event_loop(self._mcp_loop)
-                # 客户端被强杀/直接断开时，Windows 的 ProactorEventLoop 收尾会对已 RST 的
-                # socket 调 shutdown() → 刷一条 "Exception in callback ... ConnectionResetError(10054)"
-                # 的假崩溃横幅；这里压掉这类噪音（不影响功能），见 mcp_server.quiet_disconnects
+                error = ""
                 try:
-                    mcp_server.quiet_disconnects(self._mcp_loop)
-                except Exception:
-                    pass
-                self._mcp_loop.run_until_complete(mcp_server.mcp.run(transport="sse", host="127.0.0.1", port=self.MCP_PORT))
+                    server.run()
+                except (Exception, SystemExit) as exc:
+                    error = f"MCP 服务启动失败，请检查端口 {self.MCP_PORT} 是否被占用 ({exc})"
+                self._notify("_mcpEnded", error)
+
+            def wait_ready():
+                if self._closing or self._mcp_server is not server:
+                    return
+                if not server.started:
+                    QTimer.singleShot(100, wait_ready)
+                    return
+                self._mcp_running = True
+                self.mcpStatusChanged.emit(True)
+                self.toastMessage.emit(f"MCP Server 已启动 (端口 {self.MCP_PORT})")
 
             self._mcp_thread = threading.Thread(target=run_mcp, daemon=True)
             self._mcp_thread.start()
-            self._mcp_running = True
-            self.mcpStatusChanged.emit(True)
-            self.toastMessage.emit(f"MCP Server 已启动 (端口 {self.MCP_PORT})")
-        except Exception as e:
-            self.toastMessage.emit(f"MCP 启动失败: {e}")
+            wait_ready()
+        except Exception as exc:
+            self._on_mcp_end(f"MCP 启动失败: {exc}")
+
+    @Slot(str)
+    def _on_mcp_end(self, error):
+        self._mcp_server = None
+        self._mcp_running = False
+        self.mcpStatusChanged.emit(False)
+        self.toastMessage.emit(error or "MCP Server 已停止")
 
     def _stop_mcp(self):
-        if self._mcp_running:
-            # 真正停掉 asyncio 事件循环
-            if self._mcp_loop:
-                try:
-                    self._mcp_loop.call_soon_threadsafe(self._mcp_loop.stop)
-                except Exception:
-                    pass
-            self._mcp_running = False
-            self.mcpStatusChanged.emit(False)
-            self.toastMessage.emit("MCP Server 已停止")
+        if self._mcp_server:
+            self._mcp_server.should_exit = True
 
     # ---------- 手机存储信息 ----------
 
@@ -1317,13 +1374,14 @@ class Bridge(QObject):
             if len(parts) >= 4:
                 self._mem_total = int(parts[1]) * 1024  # 1K blocks -> bytes
                 self._mem_available = int(parts[3]) * 1024
-                self.memInfoChanged.emit()
+                self._notify("memInfoChanged")
         except Exception:
             pass
-        # 继续定时刷新
-        self._mem_timer = threading.Timer(10.0, self._refresh_mem)
-        self._mem_timer.daemon = True
-        self._mem_timer.start()
+        with self._shutdown_lock:
+            if not self._closing:
+                self._mem_timer = threading.Timer(10.0, self._refresh_mem)
+                self._mem_timer.daemon = True
+                self._mem_timer.start()
 
     @Property(float, notify=memInfoChanged)
     def memTotal(self):
@@ -1352,38 +1410,116 @@ class Bridge(QObject):
     def deviceConnected(self):
         return self._device_connected
 
-    def _check_device(self):
-        """定时检测设备连接状态"""
-        try:
-            if not self._device_connected:
-                # 之前没连接，尝试连接
-                self.bridge.serial = self.bridge.check_device()
-                self._device_connected = True
-                self.deviceChanged.emit()
-                # 连接成功后，刷新左右栏
+    linkChanged = Signal()
+    addressFound = Signal(str)
+    _linkDone = Signal(str, object, str, list, str)
+
+    @Property("QVariantMap", notify=linkChanged)
+    def connection(self):
+        return dict(serial=self.bridge.serial or "", devices=self._device_list,
+                    message=self.link.warning or self._link_message, busy=self._link_busy,
+                    automatic=bool(self.link.profile), dual=self.link.dual,
+                    address=self.link.target or "")
+
+    @Slot(str, str, int)
+    def linkAction(self, action, value, port):
+        if self._closing:
+            return
+        if self._link_busy:
+            if action != "poll":
+                if self._polling and self._pending_link is None:
+                    self._pending_link = (action, value, port, self.bridge.serial)
+                else:
+                    self.toastMessage.emit("连接检查中，请稍后重试")
+            return
+        self._link_busy = True
+        self._polling = action == "poll"
+        current = self.bridge.serial
+        if action != "poll":
+            self._device_timer.stop()
+            self._link_message = "处理中…"
+            self.linkChanged.emit()
+
+        def task():
+            serial, message, ip, online = current, "", "", self._device_list
+            try:
+                if action == "poll":
+                    serial = self.link.poll(current)
+                else:
+                    if action == "select":
+                        online = [k for k, v in self.link.devices().items() if v == "device"]
+                        if value not in online:
+                            raise ValueError("所选设备不在线")
+                        if value != current:
+                            self.link.forget()
+                        serial = self.link.select(value)
+                        message = "已选择 " + value
+                    elif action == "address":
+                        if not current:
+                            raise ValueError("请先连接 USB")
+                        ip = self.link.wifi_ip(current)
+                    elif action == "auto":
+                        serial = self.link.remember(current, port)
+                        ip = self.link.target.split(":")[0]
+                        message = "已记住此手机和 Wi-Fi，局域网已验证"
+                    elif action in ("enable", "connect"):
+                        self.link.forget()
+                        if action == "enable":
+                            serial = self.link.enable(current, value, port)
+                        else:
+                            serial = self.link.connect(endpoint(value, port))
+                            self.link.selected_usb = None
+                        ip = serial.split(":")[0]
+                        message = "已连接 " + serial + "，可以拔下 USB"
+                    elif action == "restore":
+                        self.link.forget()
+                        self.link.restore(current)
+                        serial = None
+                        message = "已请求关闭手机 TCP 监听，请接回 USB"
+                    elif action == "cancel":
+                        self.link.forget()
+                        self.link.target = self.link.identity = None
+                        message = "已取消自动重连，手机监听状态不变"
+                    online = [k for k, v in self.link.devices().items() if v == "device"]
+            except Exception as exc:
+                message = str(exc)
+                if action == "poll":
+                    serial = None
+            self._notify("_linkDone", action, serial, message, online, ip)
+
+        threading.Thread(target=task, daemon=True).start()
+
+    @Slot(str, object, str, list, str)
+    def _apply_link(self, action, serial, message, online, ip):
+        if self._closing:
+            return
+        self._link_busy = False
+        if action != "poll":
+            self._device_timer.start()
+        self._device_list = online
+        if action == "poll" and self.link.profile:
+            message = self.link.warning
+        if action != "poll" or message or serial != self.bridge.serial or self.link.dual:
+            self._link_message = message
+        if serial != self.bridge.serial:
+            self.bridge.serial = serial
+            self._device_connected = bool(serial)
+            self.deviceChanged.emit()
+            if serial:
                 self.left.refresh()
                 self.right.refresh()
-                self.toastMessage.emit("设备已连接")
+                self.toastMessage.emit("已连接 " + serial)
             else:
-                # 之前已连接，检测是否断开
-                try:
-                    # 用 adb devices 看设备在不在
-                    serial = self.bridge.check_device()
-                    if serial != self.bridge.serial:
-                        self.bridge.serial = serial
-                        self.deviceChanged.emit()
-                except Exception:
-                    # 设备断开了
-                    self._device_connected = False
-                    self.bridge.serial = None
-                    self.deviceChanged.emit()
-                    self.toastMessage.emit("设备已断开")
-        except Exception:
-            pass
-        # 继续定时检测
-        self._device_timer = threading.Timer(2.0, self._check_device)
-        self._device_timer.daemon = True
-        self._device_timer.start()
+                self.toastMessage.emit("设备已断开")
+        self.linkChanged.emit()
+        if ip:
+            self.addressFound.emit(ip)
+        if self._pending_link:
+            args, self._pending_link = self._pending_link, None
+            if args[-1] == serial or args[0] == "list":
+                self.linkAction(*args[:3])
+            else:
+                self.toastMessage.emit("设备已变化，请重新确认")
 
     # ---------- 书签管理 ----------
 

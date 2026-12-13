@@ -5,7 +5,7 @@ mcp_server.py — 把 adb_bridge 暴露给 AI 模型用的 MCP server。
     python mcp_server.py                  # stdio 模式，给 Claude Desktop / Cursor 用
     python mcp_server.py --unsafe        # 额外开启 exec_shell（危险，root shell）
     python mcp_server.py --config        # 打印要粘贴到客户端的 JSON 配置
-    python mcp_server.py --transport http://127.0.0.1:8744   # SSE 模式
+    python mcp_server.py --transport http://127.0.0.1:8744   # Streamable HTTP 模式
 
 stdio 是默认：客户端自己拉起本进程，通过 stdin/stdout 说话。
 注意：stdio 模式下绝对不能往 stdout 打日志，否则会污染 JSON-RPC 通道。
@@ -1470,13 +1470,29 @@ def _print_config():
         "mcpServers": {
             "android-root": {
                 "command": py,
-                "args": [script],
+                "args": [script] + (["--serial", bridge.serial] if bridge.serial else []),
             }
         }
     }
     if UNSAFE_ON:
         cfg["mcpServers"]["android-root"]["args"].append("--unsafe=" + ",".join(sorted(UNSAFE_ON)))
     print(json.dumps(cfg, indent=2, ensure_ascii=False))
+
+
+def local_http_server(port):
+    """Serve Streamable HTTP on the loopback interface."""
+    import uvicorn
+    app = mcp.streamable_http_app(host="127.0.0.1")
+
+    class LocalServer(uvicorn.Server):
+        async def serve(self, sockets=None):
+            import asyncio
+            quiet_disconnects(asyncio.get_running_loop())
+            await super().serve(sockets=sockets)
+
+    return LocalServer(uvicorn.Config(
+        app, host="127.0.0.1", port=port, log_level="error", log_config=None,
+        access_log=False, timeout_keep_alive=1, timeout_graceful_shutdown=5))
 
 
 def main():
@@ -1488,8 +1504,11 @@ def main():
     parser.add_argument("--config", action="store_true",
                         help="打印 MCP 客户端配置 JSON 后退出")
     parser.add_argument("--transport", type=str, default="stdio",
-                        help="stdio（默认，给客户端拉起）或 http://host:port（SSE 模式）")
+                        help="stdio（默认，给客户端拉起）或 http://127.0.0.1:8744/mcp（Streamable HTTP 模式）")
+    parser.add_argument("--serial", help="指定 adb devices 中的 USB 序列号或已连接的 IP:端口")
     args = parser.parse_args()
+    if args.serial:
+        bridge.serial = args.serial
 
     spec = (args.unsafe or "").strip()
     if spec:
@@ -1513,16 +1532,13 @@ def main():
             mcp.run(transport="stdio")
         else:
             url = urlparse(args.transport)
-            host = url.hostname or "127.0.0.1"
+            if url.scheme != "http" or url.hostname not in ("127.0.0.1", "localhost"):
+                parser.error("HTTP 服务仅监听本机。跨电脑访问请使用 SSH 隧道。")
+            if url.path not in ("", "/", "/mcp"):
+                parser.error("HTTP 服务路径只支持 /mcp")
             port = url.port or 8744
-            print(f"[android-root-browser] SSE on http://{host}:{port}/sse", file=sys.stderr)
-            # 自己建 loop 并装上降噪处理器（和 app 内嵌那条路径一致），
-            # 否则客户端被强杀时会打印那条 ConnectionResetError(10054) 的假崩溃横幅
-            import asyncio
-            loop = asyncio.new_event_loop()
-            asyncio.set_event_loop(loop)
-            quiet_disconnects(loop)
-            loop.run_until_complete(mcp.run(transport="sse", host=host, port=port))
+            print(f"MCP http://127.0.0.1:{port}/mcp", file=sys.stderr)
+            local_http_server(port).run()
     except KeyboardInterrupt:
         pass
     except Exception:

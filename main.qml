@@ -11,7 +11,7 @@ ApplicationWindow {
     visible: true
     width: 1280
     height: 800
-    title: "Dny管理器"
+    title: "Dny 管理器 2.0"
 
     Material.theme: rootObj.theme === "dark" ? Material.Dark : Material.Light
     readonly property var tones: rootObj.schemes[rootObj.theme]
@@ -20,6 +20,29 @@ ApplicationWindow {
     Material.foreground: tones.on_surface
     Material.primary: tones.primary
     Material.accent: tones.primary
+
+    component SidebarAction: AbstractButton {
+        id: action
+        Layout.fillWidth: true
+        Layout.preferredHeight: 40
+        hoverEnabled: true
+        font.pixelSize: 14
+        opacity: enabled ? 1 : 0.5
+        background: Rectangle {
+            color: action.down ? root.tones.secondary_container
+                               : action.hovered ? root.tones.surface_container_high : "transparent"
+            border.width: action.visualFocus ? 1 : 0
+            border.color: root.tones.primary
+        }
+        contentItem: Label {
+            text: action.text
+            font: action.font
+            color: action.down ? root.tones.on_secondary_container : root.tones.on_surface
+            horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
+            elide: Text.ElideMiddle
+        }
+    }
 
     component EntryIcon: Item {
         required property bool folder
@@ -231,6 +254,19 @@ ApplicationWindow {
                             horizontalAlignment: Label.AlignHCenter
                             color: root.tones.on_surface_variant
                         }
+                    }
+                    Button {
+                        id: connectionBadge
+                        readonly property var link: rootObj.connection
+                        flat: true
+                        text: !link.serial ? "设备离线" : link.dual ? "USB + 局域网 · 可拔线"
+                              : link.serial.includes(":") ? "局域网" : "仅 USB · 拔线会断开"
+                        font.pixelSize: 12
+                        Material.foreground: !link.serial ? root.tones.error
+                            : link.dual ? root.tones.primary : root.tones.tertiary
+                        onClicked: linkDialog.open()
+                        ToolTip.visible: hovered
+                        ToolTip.text: link.address || "点击设置自动切换"
                     }
                     Button {
                         icon.source: (root.Material.theme === Material.Dark ? "file:svg/circle-dots-vertical-svgrepo-com_white.svg" : "file:svg/circle-dots-vertical-svgrepo-com.svg")
@@ -926,7 +962,9 @@ ApplicationWindow {
                                 color: root.tones.on_surface
                             }
                             Label {
-                                text: rootObj.deviceInfo()
+                                text: rootObj.connection.serial || "未连接"
+                                Layout.fillWidth: true
+                                elide: Text.ElideMiddle
                                 font.pixelSize: 10
                                 color: root.tones.primary
                             }
@@ -1013,15 +1051,15 @@ ApplicationWindow {
                     }
                     } // 存储状态 RowLayout 闭合
 
-                    Button {
-                        Layout.fillWidth: true
-                        flat: true
+                    SidebarAction {
                         enabled: rootObj.deviceConnected && !rootObj.syncing
                         text: rootObj.syncing ? "正在同步配色…" : "刷新手机配色"
-                        icon.source: "file:svg/refresh-cw-svgrepo-com.svg"
-                        icon.color: root.tones.primary
-                        Material.foreground: root.tones.primary
                         onClicked: rootObj.refreshColors()
+                    }
+
+                    SidebarAction {
+                        text: "设备连接 · USB / 局域网"
+                        onClicked: linkDialog.open()
                     }
 
                     // MCP Server - 折叠抽屉
@@ -1066,7 +1104,7 @@ ApplicationWindow {
                                     width: 8
                                     height: 8
                                     radius: 4
-                                    color: rootObj.mcpRunning ? root.tones.primary : root.tones.on_surface_variant
+                                    color: rootObj.mcpRunning ? "#22C55E" : "#EF4444"
                                 }
                             // 展开/收起箭头 - 放最右边
                             Image {
@@ -1102,50 +1140,18 @@ ApplicationWindow {
                                     font.pixelSize: 12
                                 }
                             }
-                            // 地址行 - 可点击复制
-                            MouseArea {
-                                Layout.fillWidth: true
-                                Layout.preferredHeight: 32
+                            SidebarAction {
+                                text: rootObj.mcpUrl
+                                Accessible.name: "复制 MCP 地址 " + rootObj.mcpUrl
                                 onClicked: {
                                     rootObj.copyToClipboard(rootObj.mcpUrl)
-                                    toastLabel.text = "已复制 SSE 地址"
+                                    toastLabel.text = "已复制 MCP 地址"
                                     toast.open()
                                 }
-                                RowLayout {
-                                    anchors.fill: parent
-                                    spacing: 6
-                                    Label {
-                                        text: "SSE 地址（点击复制）"
-                                        color: root.tones.on_surface_variant
-                                        font.pixelSize: 10
-                                    }
-                                    Label {
-                                        text: rootObj.mcpUrl
-                                        color: root.tones.primary
-                                        font.pixelSize: 10
-                                    }
-                                }
                             }
-                            // 启动/停止按钮
-                            Rectangle {
-                                id: mcpBtn
-                                Layout.fillWidth: true
-                                height: 40
-                                color: "transparent"
-                                MouseArea {
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    onContainsMouseChanged: {
-                                        mcpBtn.color = containsMouse ? (root.tones.surface_container_high) : "transparent"
-                                    }
-                                    onClicked: rootObj.toggleMcp()
-                                }
-                                Label {
-                                    anchors.centerIn: parent
-                                    text: rootObj.mcpRunning ? "停止 MCP Server" : "启动 MCP Server"
-                                    color: root.tones.on_surface
-                                    font.pixelSize: 14
-                                }
+                            SidebarAction {
+                                text: rootObj.mcpRunning ? "停止 MCP Server" : "启动 MCP Server"
+                                onClicked: rootObj.toggleMcp()
                             }
                         }
                     }
@@ -1200,6 +1206,131 @@ ApplicationWindow {
         }
     }
 
+    Dialog {
+        id: linkDialog
+        background: Rectangle { radius: 20; color: root.tones.surface }
+        title: "设备连接"
+        modal: true
+        anchors.centerIn: parent
+        width: Math.min(root.width - 24, 500)
+        height: Math.min(root.height - 24, 710)
+        standardButtons: Dialog.Close
+        readonly property var stateInfo: rootObj.connection
+        onOpened: {
+            consent.checked = false
+            rootObj.linkAction("list", "", 0)
+        }
+        Connections {
+            target: rootObj
+            function onAddressFound(ip) { phoneIp.text = ip }
+        }
+        contentItem: ScrollView {
+            clip: true
+            contentWidth: availableWidth
+            ColumnLayout {
+                width: parent.width
+                spacing: 10
+                Label {
+                    text: "当前设备   " + (linkDialog.stateInfo.serial || "未连接")
+                    font.bold: true
+                    color: root.tones.primary
+                    Layout.fillWidth: true
+                    elide: Text.ElideMiddle
+                }
+                RowLayout {
+                    ComboBox {
+                        id: devices
+                        currentIndex: linkDialog.stateInfo.devices.indexOf(linkDialog.stateInfo.serial)
+                        Layout.fillWidth: true
+                        model: linkDialog.stateInfo.devices
+                        displayText: currentText || (count ? "选择在线设备" : "无在线设备")
+                        onActivated: rootObj.linkAction("select", currentText, 0)
+                    }
+                    Button {
+                        text: "刷新设备"
+                        onClicked: rootObj.linkAction("list", "", 0)
+                    }
+                }
+                Label {
+                    text: linkDialog.stateInfo.dual
+                        ? "备用连接已验证 · " + linkDialog.stateInfo.address + "。拔线后自动切换，插回后优先 USB。"
+                        : "首次使用请插线并确认信任，点「启用自动切换」即可自动读取手机 IP。单次连接可手动填写地址。"
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                }
+                RowLayout {
+                    TextField {
+                        id: phoneIp
+                        Layout.fillWidth: true
+                        placeholderText: "手机局域网 IPv4"
+                        selectByMouse: true
+                    }
+                    TextField {
+                        id: phonePort
+                        Layout.preferredWidth: 78
+                        text: "5555"
+                        validator: IntValidator { bottom: 1; top: 65535 }
+                    }
+                    Button {
+                        text: "读取 IP"
+                        enabled: rootObj.deviceConnected
+                        onClicked: rootObj.linkAction("address", "", 0)
+                    }
+                }
+                Label {
+                    text: "传统 ADB TCP 流量未加密。仅在可信局域网使用，完成后恢复仅 USB。关闭窗口或退出程序不会关闭手机监听。"
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    color: root.tones.error
+                }
+                CheckBox { id: consent; text: "我信任当前局域网" }
+                Button {
+                    Layout.fillWidth: true
+                    highlighted: true
+                    text: linkDialog.stateInfo.automatic ? "重新信任当前 Wi-Fi 并连接" : "启用自动切换 · 记住此手机和 Wi-Fi"
+                    enabled: consent.checked && phonePort.acceptableInput && !linkDialog.stateInfo.busy
+                             && rootObj.deviceConnected && !linkDialog.stateInfo.serial.includes(":")
+                    onClicked: {
+                        consent.checked = false
+                        rootObj.linkAction("auto", "", Number(phonePort.text))
+                    }
+                }
+                RowLayout {
+                    enabled: consent.checked && phonePort.acceptableInput && !linkDialog.stateInfo.busy
+                    Button {
+                        text: "单次开启并连接"
+                        enabled: rootObj.deviceConnected && !linkDialog.stateInfo.serial.includes(":")
+                        onClicked: rootObj.linkAction("enable", phoneIp.text, Number(phonePort.text))
+                    }
+                    Button {
+                        text: "直接连接"
+                        enabled: phoneIp.text.trim().length > 0
+                        onClicked: rootObj.linkAction("connect", phoneIp.text, Number(phonePort.text))
+                    }
+                }
+                RowLayout {
+                    Button {
+                        text: "恢复仅 USB"
+                        enabled: rootObj.deviceConnected && !linkDialog.stateInfo.busy
+                        onClicked: rootObj.linkAction("restore", "", 0)
+                    }
+                    Button {
+                        text: "取消自动连接"
+                        flat: true
+                        onClicked: rootObj.linkAction("cancel", "", 0)
+                    }
+                }
+                Label {
+                    Layout.fillWidth: true
+                    text: linkDialog.stateInfo.message
+                    wrapMode: Text.WrapAnywhere
+                    textFormat: Text.PlainText
+                    color: root.tones.primary
+                }
+            }
+        }
+    }
+
     // ============ 设备未连接提示页 ============
     Rectangle {
         anchors.fill: parent
@@ -1226,17 +1357,26 @@ ApplicationWindow {
             }
             Label {
                 Layout.alignment: Qt.AlignHCenter
-                text: "设备已断开"
+                text: "连接 Android 设备"
                 font.pixelSize: 20
                 font.bold: true
                 color: root.tones.on_surface
             }
             Label {
                 Layout.alignment: Qt.AlignHCenter
-                text: "USB 已拔出\n重新插入后自动恢复"
+                text: rootObj.connection.message || "插入 USB 并授权，或连接已开启 TCP 的手机"
+                Layout.maximumWidth: 450
+                wrapMode: Text.Wrap
+                textFormat: Text.PlainText
                 color: root.tones.on_surface_variant
                 font.pixelSize: 14
                 horizontalAlignment: Label.AlignHCenter
+            }
+            Button {
+                Layout.alignment: Qt.AlignHCenter
+                text: "设备连接 · USB / 局域网"
+                highlighted: true
+                onClicked: linkDialog.open()
             }
             // 加载动画点
             RowLayout {
@@ -1651,6 +1791,12 @@ ApplicationWindow {
                         }
 
                         Label {
+                            text: "• gpt6.3astra"
+                            font.pixelSize: 13
+                            color: root.tones.on_surface_variant
+                        }
+
+                        Label {
                             text: "• dania nxd"
                             font.pixelSize: 13
                             color: root.tones.on_surface_variant
@@ -1907,6 +2053,38 @@ ApplicationWindow {
         standardButtons: Dialog.Ok | Dialog.Cancel
         onAccepted: rootObj.deleteEntry(rowMenu.panelName, rowMenu.entryName, rowMenu.isDir)
         Label { id: deleteLabel; padding: 12; wrapMode: Label.WrapAnywhere }
+    }
+
+    Dialog {
+        id: outputDialog
+        modal: true
+        anchors.centerIn: parent
+        width: Math.min(680, root.width - 32)
+        height: Math.min(460, root.height - 32)
+        title: "运行输出"
+        background: Rectangle { radius: 20; color: root.tones.surface }
+        standardButtons: Dialog.Close
+        ScrollView {
+            anchors.fill: parent
+            TextArea {
+                id: runOutput
+                readOnly: true
+                textFormat: TextEdit.PlainText
+                wrapMode: TextEdit.WrapAnywhere
+                selectByMouse: true
+            }
+        }
+        Connections {
+            target: rootObj
+            function onProgramOutput(chunk, reset) {
+                if (reset) {
+                    runOutput.clear()
+                    outputDialog.open()
+                }
+                runOutput.insert(runOutput.length, chunk)
+                if (runOutput.length > 131072) runOutput.remove(0, runOutput.length - 98304)
+            }
+        }
     }
 
     Dialog {

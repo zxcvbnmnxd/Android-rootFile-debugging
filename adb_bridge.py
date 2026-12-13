@@ -45,10 +45,13 @@ class AdbBridge:
     def __init__(self, adb_path: str = "adb", serial: Optional[str] = None):
         self.adb_path = adb_path
         self.serial = serial
+        self.require_selection = False
 
     # ---------- 基础 ----------
 
     def _base(self) -> list[str]:
+        if self.require_selection and not self.serial:
+            raise AdbError("没有选中的设备")
         cmd = [self.adb_path]
         if self.serial:
             cmd += ["-s", self.serial]
@@ -56,7 +59,7 @@ class AdbBridge:
 
     def check_device(self) -> str:
         """返回已授权设备 serial；没设备/未授权就抛错。"""
-        r = subprocess.run(self._base() + ["devices"], capture_output=True, text=True, creationflags=NO_WINDOW)
+        r = subprocess.run([self.adb_path, "devices"], timeout=6, capture_output=True, text=True, creationflags=NO_WINDOW)
         devices = []
         for line in r.stdout.splitlines()[1:]:
             line = line.strip()
@@ -72,6 +75,12 @@ class AdbBridge:
                 "  2) 手机上点「允许此电脑调试」\n"
                 "  3) adb devices 看到 device 字样"
             )
+        if self.serial:
+            if self.serial not in devices:
+                raise AdbError("选中的设备不在线")
+            return self.serial
+        if self.require_selection or len(devices) != 1:
+            raise AdbError("请选择一个设备")
         return devices[0]
 
     def check_su(self) -> bool:
