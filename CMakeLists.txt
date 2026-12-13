@@ -22,3 +22,23 @@ if(WIN32)
 endif()
 enable_testing()
 add_test(NAME smoke COMMAND dny --smoke-test)
+
+option(DNY_TEST_UI "Test the UI with an isolated mock adb executable" OFF)
+if(DNY_TEST_UI)
+    add_executable(mock_adb native/tests/mock_adb.cpp)
+    target_compile_features(mock_adb PRIVATE cxx_std_20)
+    set_target_properties(mock_adb PROPERTIES OUTPUT_NAME adb
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/fixtures/$<CONFIG>")
+    add_test(NAME ui COMMAND dny --ui-test)
+    set_tests_properties(ui PROPERTIES
+        ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:mock_adb>"
+        ENVIRONMENT "DNY_EXPECT_FIXTURE=1" TIMEOUT 30)
+endif()
+
+if(APPLE)
+    set_target_properties(dny PROPERTIES INSTALL_RPATH "@loader_path")
+elseif(UNIX)
+    set_target_properties(dny PROPERTIES INSTALL_RPATH "$ORIGIN")
+endif()
+install(TARGETS dny RUNTIME DESTINATION .)
+install(FILES LICENSE native/README.md DESTINATION .)

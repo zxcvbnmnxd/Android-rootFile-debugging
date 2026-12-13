@@ -203,6 +203,10 @@ int main(int argc, char **argv) {
                       << ", local entries: " << local.rows.size() << std::endl;
             test_passed = pixels.has_value() && !ui->get_phone_failed()
                          && !ui->get_local_failed() && !ui->get_phone_busy() && !ui->get_local_busy();
+            if (std::getenv("DNY_EXPECT_FIXTURE")) {
+                test_passed = test_passed && serial == "ci-phone" && phone.rows.size() == 3
+                              && phone.rows[0].folder && !phone.rows[2].folder && !local.rows.empty();
+            }
             if (pixels && argc > 2) {
                 std::ofstream ppm(argv[2], std::ios::binary);
                 ppm << "P6\n" << pixels->width() << " " << pixels->height() << "\n255\n";

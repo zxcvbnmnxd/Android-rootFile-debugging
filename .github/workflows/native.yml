@@ -1,0 +1,116 @@
+name: Native desktop
+on:
+  push:
+    branches: [dev/v3-cpp, main]
+  pull_request:
+    branches: [dev/v3-cpp, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: ${{ matrix.platform }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            platform: linux-x64
+            sdk: Linux-x86_64.tar.gz
+            sha: fd79df65ab912a27a8877fe1a7d1142f6569d92ac3aa8a35d1e67dfb647d9222
+          - os: windows-2022
+            platform: windows-x64
+            sdk: win64-MSVC-AMD64.exe
+            sha: 0f859dad80517120094cce5acace65c4cace24bd25329f29806ad1d8c561a4be
+          - os: macos-15
+            platform: macos-arm64
+            sdk: Darwin-arm64.tar.gz
+            sha: 1b8c886a8e0c06d256ca24a746c0cd2718fa9872ce87a286c3be792df7409cea
+    env:
+      SDK_FILE: Slint-cpp-1.19.1-${{ matrix.sdk }}
+      SLINT_BACKEND: winit-software
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Install Linux display and font dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb xauth libxkbcommon-x11-0 libfontconfig1 fonts-noto-cjk libgl1 libxcb-cursor0
+      - name: Download and verify Slint SDK
+        shell: bash
+        run: |
+          curl -fLsS --retry 3 -o "$SDK_FILE" "https://github.com/slint-ui/slint/releases/download/v1.19.1/$SDK_FILE"
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            echo "${{ matrix.sha }}  $SDK_FILE" | shasum -a 256 -c -
+          else
+            echo "${{ matrix.sha }}  $SDK_FILE" | sha256sum -c -
+          fi
+      - name: Prepare Slint for Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $sdk = Join-Path $env:RUNNER_TEMP 'slint-sdk'
+          $p = Start-Process -FilePath (Resolve-Path $env:SDK_FILE) -ArgumentList "/S /D=$sdk" -WindowStyle Hidden -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Slint installer exited with $($p.ExitCode)" }
+          "SLINT_ROOT=$sdk" >> $env:GITHUB_ENV
+      - name: Prepare Slint for Unix
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/slint"
+          tar xzf "$SDK_FILE" -C "$RUNNER_TEMP/slint"
+          config=$(find "$RUNNER_TEMP/slint" -name SlintConfig.cmake -print -quit)
+          test -n "$config"
+          echo "SLINT_ROOT=$(cd "$(dirname "$config")/../../.." && pwd)" >> "$GITHUB_ENV"
+      - name: Configure and compile
+        shell: bash
+        run: |
+          cmake -S . -B build/ci -DCMAKE_BUILD_TYPE=Release -DDNY_TEST_UI=ON -DCMAKE_PREFIX_PATH="$SLINT_ROOT"
+          cmake --build build/ci --config Release --parallel 3
+      - name: Run translation, directory and rendered UI tests
+        shell: bash
+        run: |
+          display=()
+          if [[ "$RUNNER_OS" == Linux ]]; then display=(xvfb-run -a); fi
+          "${display[@]}" ctest --test-dir build/ci -C Release --output-on-failure --timeout 45
+      - name: Package desktop preview and check runtime
+        shell: bash
+        run: |
+          cmake --install build/ci --config Release --prefix package
+          if [[ -d "$SLINT_ROOT/licenses" ]]; then cp -R "$SLINT_ROOT/licenses" package/; fi
+          case "$RUNNER_OS" in
+            Windows)
+              cp build/ci/Release/slint_cpp.dll package/
+              ./package/dny.exe --smoke-test
+              (cd package && cmake -E tar cf ../dny-windows-x64.zip --format=zip .)
+              ;;
+            Linux)
+              cp -L "$SLINT_ROOT"/lib/libslint_cpp.so* package/
+              xvfb-run -a ./package/dny --smoke-test
+              tar czf dny-linux-x64.tar.gz -C package .
+              ;;
+            macOS)
+              cp -L "$SLINT_ROOT"/lib/libslint_cpp*.dylib package/
+              dep=$(otool -L package/dny | awk '/libslint_cpp/ {print $1; exit}')
+              install_name_tool -change "$dep" "@loader_path/$(basename "$dep")" package/dny
+              codesign --force --sign - package/dny
+              ./package/dny --smoke-test
+              tar czf dny-macos-arm64.tar.gz -C package .
+              ;;
+          esac
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dny-${{ matrix.platform }}
+          path: dny-${{ matrix.platform }}.*
+          if-no-files-found: error
+          retention-days: 14
