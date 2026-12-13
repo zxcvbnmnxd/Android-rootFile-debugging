@@ -4,7 +4,8 @@
 #include <filesystem>
 #include <iostream>
 #include <sstream>
-#include <thread>
+#include <future>
+#include <atomic>
 #include <cstdlib>
 #include <fstream>
 
@@ -84,7 +85,7 @@ struct PaneState {
     std::string path;
     Rows rows;
     unsigned generation = 0;
-    std::jthread worker;
+    std::future<void> worker;
 };
 
 fs::path user_home() {
@@ -139,6 +140,7 @@ int main(int argc, char **argv) {
     PaneState local{utf8(user_home())}, phone{"/sdcard"};
     std::vector<slint::SharedString> devices;
     std::string serial;
+    auto closing = std::make_shared<std::atomic_bool>(false);
     auto browse = [&](bool remote, int index) {
         auto &pane = remote ? phone : local;
         if (index == -1) {
@@ -160,11 +162,11 @@ int main(int argc, char **argv) {
             ui->set_local_busy(true);
         }
         auto generation = ++pane.generation;
-        pane.worker = std::jthread([&, remote, generation, path=pane.path, id=serial](std::stop_token stop) {
+        pane.worker = std::async(std::launch::async, [&, remote, generation, path=pane.path, id=serial, closing] {
             auto data = scan(remote, path, id);
-            if (stop.stop_requested()) return;
-            slint::invoke_from_event_loop([&, remote, generation, stop, result=std::move(data)]() mutable {
-                if (stop.stop_requested()) return;
+            if (closing->load()) return;
+            slint::invoke_from_event_loop([&, remote, generation, closing, result=std::move(data)]() mutable {
+                if (closing->load()) return;
                 auto &state = remote ? phone : local;
                 if (generation != state.generation) return;
                 state.rows = std::move(result.rows);
@@ -216,8 +218,9 @@ int main(int argc, char **argv) {
         });
     }
     ui->run();
-    phone.worker.request_stop();
-    local.worker.request_stop();
+    closing->store(true);
+    if (phone.worker.valid()) phone.worker.wait();
+    if (local.worker.valid()) local.worker.wait();
     if (ui_test) return test_passed ? 0 : 1;
     std::error_code ec;
     fs::create_directories(config.parent_path(), ec);

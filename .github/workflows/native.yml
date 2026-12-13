@@ -45,7 +45,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends xvfb xauth libxkbcommon-x11-0 libfontconfig1 fonts-noto-cjk libgl1 libxcb-cursor0
+          sudo apt-get install -y --no-install-recommends xvfb xauth libinput10 libxkbcommon-x11-0 libfontconfig1 fonts-noto-cjk libgl1 libxcb-cursor0
       - name: Download and verify Slint SDK
         shell: bash
         run: |
