@@ -1,0 +1,249 @@
+import { ListView, ComboBox, Palette } from "std-widgets.slint";
+
+export struct Entry {
+    name: string,
+    folder: bool,
+    size: string,
+}
+
+global Scheme {
+    in property <bool> dark;
+    out property <color> background: dark ? #141318 : #f6f3fb;
+    out property <color> surface: dark ? #201f25 : #fffbff;
+    out property <color> hover: dark ? #302e38 : #f2edf9;
+    out property <color> ink: dark ? #e5e1e9 : #1c1b20;
+    out property <color> muted: dark ? #c9c5d0 : #605d68;
+    out property <color> line: dark ? #433f4c : #e6e0eb;
+    out property <color> primary: dark ? #c9beff : #5f5790;
+    out property <color> selected: dark ? #483f77 : #e5deff;
+}
+
+component ToolButton inherits Rectangle {
+    in property <bool> enabled: true;
+    opacity: enabled ? 1 : 0.45;
+    in property <image> glyph;
+    in property <string> caption;
+    callback invoked();
+    width: 36px;
+    height: 36px;
+    border-radius: 18px;
+    background: touch.pressed ? Scheme.selected : touch.has-hover ? Scheme.hover : transparent;
+    accessible-role: button;
+    accessible-label: caption;
+    accessible-action-default => { if root.enabled { root.invoked(); } }
+    Image {
+        width: 19px;
+        height: 19px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        source: root.glyph;
+        colorize: Scheme.primary;
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.invoked(); }
+    }
+}
+
+component Pane inherits Rectangle {
+    in property <string> heading;
+    in property <string> path;
+    in property <[Entry]> rows;
+    in property <bool> busy;
+    in property <bool> failed;
+    in-out property <int> selected: -1;
+    callback navigate(int);
+    callback refresh();
+    callback up();
+    min-width: 320px;
+    horizontal-stretch: 1;
+    border-radius: 20px;
+    border-width: 1px;
+    border-color: Scheme.line;
+    background: Scheme.surface;
+    VerticalLayout {
+        padding: 14px;
+        spacing: 6px;
+        HorizontalLayout {
+            spacing: 6px;
+            Text {
+                text: root.heading;
+                font-size: 18px;
+                font-weight: 600;
+                color: Scheme.ink;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            ToolButton {
+                enabled: !root.busy;
+                caption: @tr("Parent folder");
+                glyph: @image-url("../../svg/arrow-sm-up-svgrepo-com.svg");
+                invoked => { root.up(); }
+            }
+            ToolButton {
+                enabled: !root.busy;
+                caption: @tr("Refresh");
+                glyph: @image-url("../../svg/refresh-cw-svgrepo-com.svg");
+                invoked => { root.refresh(); }
+            }
+        }
+        Rectangle {
+            height: 36px;
+            background: Scheme.background;
+            border-radius: 10px;
+            Text {
+                x: 12px;
+                width: parent.width - 24px;
+                text: root.path;
+                overflow: elide;
+                color: Scheme.muted;
+                font-size: 13px;
+            }
+        }
+        if root.busy || root.failed || root.rows.length == 0 : Text {
+            vertical-stretch: 1;
+            text: root.busy ? @tr("Loading…") : root.failed ? @tr("Cannot open folder. Check access and connection.") : @tr("Empty folder");
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            wrap: word-wrap;
+            color: Scheme.muted;
+        }
+        if !root.busy && !root.failed && root.rows.length > 0 : ListView {
+            for entry[index] in root.rows : Rectangle {
+                height: 42px;
+                border-radius: 10px;
+                background: root.selected == index ? Scheme.selected : hit.has-hover ? Scheme.hover : transparent;
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    spacing: 12px;
+                    Image {
+                        width: 20px;
+                        height: 20px;
+                        source: entry.folder ? @image-url("../../svg/folder-svgrepo-com.svg") : @image-url("../../svg/file-horizontal-svgrepo-com.svg");
+                        colorize: entry.folder ? Scheme.primary : Scheme.muted;
+                    }
+                    Text {
+                        text: entry.name;
+                        color: Scheme.ink;
+                        overflow: elide;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    Text {
+                        text: entry.folder ? @tr("Folder") : entry.size;
+                        color: Scheme.muted;
+                        font-size: 12px;
+                        vertical-alignment: center;
+                    }
+                }
+                hit := TouchArea {
+                    clicked => {
+                        root.selected = index;
+                        if entry.folder { root.navigate(index); }
+                    }
+                }
+            }
+        }
+        Rectangle { height: 1px; background: Scheme.line; }
+        Text {
+            height: 26px;
+            text: @tr("Items") + "   " + root.rows.length;
+            color: Scheme.muted;
+            font-size: 12px;
+        }
+    }
+}
+
+export component App inherits Window {
+    title: "Dny Manager 3.0";
+    preferred-width: 1100px;
+    preferred-height: 730px;
+    min-width: 800px;
+    min-height: 480px;
+    background: Scheme.background;
+    in-out property <bool> dark: false;
+    in-out property <int> language: 0;
+    in property <[string]> devices;
+    in-out property <int> device-index: 0;
+    in property <[Entry]> phone-rows <=> phone.rows;
+    in property <[Entry]> local-rows <=> local.rows;
+    in property <string> phone-path <=> phone.path;
+    in property <string> local-path <=> local.path;
+    in property <bool> phone-busy <=> phone.busy;
+    in property <bool> local-busy <=> local.busy;
+    in property <bool> phone-failed <=> phone.failed;
+    in property <bool> local-failed <=> local.failed;
+    out property <string> heading: @tr("This computer");
+    callback change-language(int);
+    callback browse(bool, int);
+    callback choose-device(int);
+    function apply-theme() {
+        Scheme.dark = root.dark;
+        Palette.color-scheme = root.dark ? ColorScheme.dark : ColorScheme.light;
+    }
+    init => { root.apply-theme(); }
+    changed dark => { root.apply-theme(); }
+    VerticalLayout {
+        padding: 18px;
+        spacing: 14px;
+        HorizontalLayout {
+            height: 48px;
+            spacing: 12px;
+            Text {
+                text: "Dny";
+                font-size: 27px;
+                font-weight: 800;
+                color: Scheme.primary;
+                vertical-alignment: center;
+            }
+            Text {
+                text: @tr("File manager");
+                color: Scheme.ink;
+                font-size: 18px;
+                vertical-alignment: center;
+            }
+            Rectangle { horizontal-stretch: 1; }
+            if root.devices.length == 0 : Text {
+                text: @tr("No device");
+                color: Scheme.muted;
+                vertical-alignment: center;
+            }
+            if root.devices.length > 0 : ComboBox {
+                width: 228px;
+                enabled: !root.phone-busy;
+                model: root.devices;
+                current-index <=> root.device-index;
+                selected(value) => { root.choose-device(self.current-index); }
+            }
+            ComboBox {
+                width: 150px;
+                model: ["简体中文", "English"];
+                current-index <=> root.language;
+                selected(value) => { root.change-language(self.current-index); }
+            }
+            ToolButton {
+                caption: root.dark ? @tr("Light") : @tr("Dark");
+                glyph: root.dark ? @image-url("../../svg/sunlight-svgrepo-com.svg")
+                                 : @image-url("../../svg/moon-alt-svgrepo-com_white.svg");
+                invoked => { root.dark = !root.dark; }
+            }
+        }
+        HorizontalLayout {
+            spacing: 14px;
+            phone := Pane {
+                heading: @tr("Android device");
+                navigate(i) => { self.selected = -1; root.browse(true, i); }
+                up => { self.selected = -1; root.browse(true, -1); }
+                refresh => { self.selected = -1; root.browse(true, -2); }
+            }
+            local := Pane {
+                heading: root.heading;
+                navigate(i) => { self.selected = -1; root.browse(false, i); }
+                up => { self.selected = -1; root.browse(false, -1); }
+                refresh => { self.selected = -1; root.browse(false, -2); }
+            }
+        }
+    }
+}
