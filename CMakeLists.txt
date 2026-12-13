@@ -36,7 +36,12 @@ if(DNY_TEST_UI)
 endif()
 
 if(APPLE)
-    set_target_properties(dny PROPERTIES INSTALL_RPATH "@loader_path")
+    # The prebuilt SDK links @rpath/libslint_cpp.dylib without an LC_RPATH.
+    find_library(DNY_SLINT_RUNTIME NAMES slint_cpp
+        HINTS "${Slint_DIR}/../.." REQUIRED)
+    target_link_options(dny PRIVATE "-Wl,-rpath,@loader_path")
+    add_custom_command(TARGET dny POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${DNY_SLINT_RUNTIME}" "$<TARGET_FILE_DIR:dny>/libslint_cpp.dylib")
 elseif(UNIX)
     set_target_properties(dny PROPERTIES INSTALL_RPATH "$ORIGIN")
 endif()

@@ -100,9 +100,7 @@ jobs:
               tar czf dny-linux-x64.tar.gz -C package .
               ;;
             macOS)
-              cp -L "$SLINT_ROOT"/lib/libslint_cpp*.dylib package/
-              dep=$(otool -L package/dny | awk '/libslint_cpp/ {print $1; exit}')
-              install_name_tool -change "$dep" "@loader_path/$(basename "$dep")" package/dny
+              cp build/ci/libslint_cpp.dylib package/
               codesign --force --sign - package/dny
               ./package/dny --smoke-test
               tar czf dny-macos-arm64.tar.gz -C package .
