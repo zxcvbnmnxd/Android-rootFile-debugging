@@ -1418,7 +1418,7 @@ int main(int argc, char **argv) {
                     window.dispatch_pointer_move_event(end);
                     window.dispatch_pointer_release_event(end, Button::Right);
                     if (std::string(ui->get_pending()) != "/sdcard/Download\n→ /data/Download") {
-                        std::cerr << "Right hold drag failed\n";
+                        std::cerr << "Right hold drag failed, pending: " << ui->get_pending() << ", status: " << ui->get_status() << "\n";
                         test_passed = false;
                     }
                     ui->invoke_confirm(false);
@@ -1768,11 +1768,13 @@ int main(int argc, char **argv) {
                 };
                 ui->invoke_command(true, files::NewFolder);
                 test_passed &= window.take_snapshot().has_value();
-                click(420,395);
-                window.dispatch_key_press_event("folder");
-                window.dispatch_key_release_event("folder");
+                // The newly created name field takes focus regardless of window scale and font metrics.
+                for (const char *key : {"f","o","l","d","e","r"}) {
+                    window.dispatch_key_press_event(key);
+                    window.dispatch_key_release_event(key);
+                }
                 if (std::string_view(ui->get_filename()) != "folder") {
-                    std::cerr << "Themed input did not accept text\n";
+                    std::cerr << "Themed input did not accept text: " << ui->get_filename() << "\n";
                     test_passed = false;
                 }
                 ui->set_filename("../bad");

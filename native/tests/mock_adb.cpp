@@ -39,6 +39,12 @@ int main(int argc, char **argv) {
         std::string_view cmd(argv[5]);
         if (cmd.starts_with("mktemp -d ")) { std::cout<<"/data/local/tmp/dny.12345678\n"; return 0; }
         if (cmd.starts_with("rm -rf ") || cmd.find("mkdir -p ")!=cmd.npos) return 0;
+        if (cmd.find("mv -fT")!=cmd.npos && cmd.find("/sdcard/sub")!=cmd.npos) {
+            std::cout<<(cmd.find("item/test.txt")!=cmd.npos?"file\n":"directory\n"); return 0;
+        }
+        if (cmd.find("find -L")!=cmd.npos && cmd.find("12345678/item")!=cmd.npos) {
+            std::cout<<".\0test.txt\0"sv; return 0;
+        }
         if (cmd.find("mv -fT")!=cmd.npos && cmd.find("test.txt")!=cmd.npos) {
             std::cout<<"file\n"; return 0;
         }

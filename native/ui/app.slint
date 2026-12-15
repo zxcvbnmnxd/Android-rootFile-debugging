@@ -994,6 +994,7 @@ export component App inherits Window {
                     Hint { text: @tr("Enter 3 or 4 octal digits. Applies only to this item."); }
                 }
                 if root.operation <= 3 : LineEdit {
+                    init => { self.focus(); }
                     text <=> root.filename;
                     placeholder-text: @tr("Name");
                     accepted => { root.confirm(true); }

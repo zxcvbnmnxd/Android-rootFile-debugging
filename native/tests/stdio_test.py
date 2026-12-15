@@ -28,7 +28,10 @@ info = request("tools/call", name="device_info")
 with tempfile.TemporaryDirectory() as tmp:
     path = Path(tmp) / "test.txt"
     path.write_text("local")
-    batch = dict(remote_dir="/sdcard", local_paths=[str(path)])
+    nested = Path(tmp) / "sub"
+    nested.mkdir()
+    (nested / "test.txt").write_text("nested")
+    batch = dict(remote_dir="/sdcard", local_paths=[str(path), str(nested)])
     rows = run([request("initialize", protocolVersion="2025-06-18"),
                 {"jsonrpc": "2.0", "method": "notifications/initialized"},
                 request("tools/list"), info,

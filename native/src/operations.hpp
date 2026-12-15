@@ -201,6 +201,8 @@ fi)sh");
         std::istringstream input(adb::list(t.device,src));
         for (std::string item; std::getline(input,item,'\0');) {
             if (item.ends_with('/')) item.pop_back();
+            // Some Android find versions emit the starting directory even with -mindepth 1.
+            if (item=="." || item=="..") continue;
             merge_entry(t,child(src,item),child(dst,item));
         }
         if (t.action==Move) adb::root(t.device,"rmdir "+adb::quote(src));
