@@ -1,163 +1,16 @@
-import { ListView, ComboBox, Palette } from "std-widgets.slint";
+import { FileMenu } from "menu.slint";
+import { Palette, ListView } from "std-widgets.slint";
+import { LineEdit, TextEdit, Spinner, Button, Switch, ComboBox } from "themed.slint";
+import { Transport, Scheme, IconAction, Destination, Sheet, Hint, Title, Badge } from "controls.slint";
+import { Pane, Entry } from "pane.slint";
+export { Entry }
 
-export struct Entry {
-    name: string,
-    folder: bool,
-    size: string,
-}
-
-global Scheme {
-    in property <bool> dark;
-    out property <color> background: dark ? #141318 : #f6f3fb;
-    out property <color> surface: dark ? #201f25 : #fffbff;
-    out property <color> hover: dark ? #302e38 : #f2edf9;
-    out property <color> ink: dark ? #e5e1e9 : #1c1b20;
-    out property <color> muted: dark ? #c9c5d0 : #605d68;
-    out property <color> line: dark ? #433f4c : #e6e0eb;
-    out property <color> primary: dark ? #c9beff : #5f5790;
-    out property <color> selected: dark ? #483f77 : #e5deff;
-}
-
-component ToolButton inherits Rectangle {
-    in property <bool> enabled: true;
-    opacity: enabled ? 1 : 0.45;
-    in property <image> glyph;
-    in property <string> caption;
-    callback invoked();
-    width: 36px;
-    height: 36px;
-    border-radius: 18px;
-    background: touch.pressed ? Scheme.selected : touch.has-hover ? Scheme.hover : transparent;
-    accessible-role: button;
-    accessible-label: caption;
-    accessible-action-default => { if root.enabled { root.invoked(); } }
-    Image {
-        width: 19px;
-        height: 19px;
-        x: (parent.width - self.width) / 2;
-        y: (parent.height - self.height) / 2;
-        source: root.glyph;
-        colorize: Scheme.primary;
-    }
-    touch := TouchArea {
-        enabled: root.enabled;
-        mouse-cursor: pointer;
-        clicked => { root.invoked(); }
-    }
-}
-
-component Pane inherits Rectangle {
-    in property <string> heading;
-    in property <string> path;
-    in property <[Entry]> rows;
-    in property <bool> busy;
-    in property <bool> failed;
-    in-out property <int> selected: -1;
-    callback navigate(int);
-    callback refresh();
-    callback up();
-    min-width: 320px;
-    horizontal-stretch: 1;
-    border-radius: 20px;
-    border-width: 1px;
-    border-color: Scheme.line;
-    background: Scheme.surface;
-    VerticalLayout {
-        padding: 14px;
-        spacing: 6px;
-        HorizontalLayout {
-            spacing: 6px;
-            Text {
-                text: root.heading;
-                font-size: 18px;
-                font-weight: 600;
-                color: Scheme.ink;
-                vertical-alignment: center;
-                horizontal-stretch: 1;
-            }
-            ToolButton {
-                enabled: !root.busy;
-                caption: @tr("Parent folder");
-                glyph: @image-url("../../svg/arrow-sm-up-svgrepo-com.svg");
-                invoked => { root.up(); }
-            }
-            ToolButton {
-                enabled: !root.busy;
-                caption: @tr("Refresh");
-                glyph: @image-url("../../svg/refresh-cw-svgrepo-com.svg");
-                invoked => { root.refresh(); }
-            }
-        }
-        Rectangle {
-            height: 36px;
-            background: Scheme.background;
-            border-radius: 10px;
-            Text {
-                x: 12px;
-                width: parent.width - 24px;
-                text: root.path;
-                overflow: elide;
-                color: Scheme.muted;
-                font-size: 13px;
-            }
-        }
-        if root.busy || root.failed || root.rows.length == 0 : Text {
-            vertical-stretch: 1;
-            text: root.busy ? @tr("Loading…") : root.failed ? @tr("Cannot open folder. Check access and connection.") : @tr("Empty folder");
-            horizontal-alignment: center;
-            vertical-alignment: center;
-            wrap: word-wrap;
-            color: Scheme.muted;
-        }
-        if !root.busy && !root.failed && root.rows.length > 0 : ListView {
-            for entry[index] in root.rows : Rectangle {
-                height: 42px;
-                border-radius: 10px;
-                background: root.selected == index ? Scheme.selected : hit.has-hover ? Scheme.hover : transparent;
-                HorizontalLayout {
-                    padding-left: 12px;
-                    padding-right: 12px;
-                    spacing: 12px;
-                    Image {
-                        width: 20px;
-                        height: 20px;
-                        source: entry.folder ? @image-url("../../svg/folder-svgrepo-com.svg") : @image-url("../../svg/file-horizontal-svgrepo-com.svg");
-                        colorize: entry.folder ? Scheme.primary : Scheme.muted;
-                    }
-                    Text {
-                        text: entry.name;
-                        color: Scheme.ink;
-                        overflow: elide;
-                        vertical-alignment: center;
-                        horizontal-stretch: 1;
-                    }
-                    Text {
-                        text: entry.folder ? @tr("Folder") : entry.size;
-                        color: Scheme.muted;
-                        font-size: 12px;
-                        vertical-alignment: center;
-                    }
-                }
-                hit := TouchArea {
-                    clicked => {
-                        root.selected = index;
-                        if entry.folder { root.navigate(index); }
-                    }
-                }
-            }
-        }
-        Rectangle { height: 1px; background: Scheme.line; }
-        Text {
-            height: 26px;
-            text: @tr("Items") + "   " + root.rows.length;
-            color: Scheme.muted;
-            font-size: 12px;
-        }
-    }
-}
+export struct Token { value: string, style: int }
+export struct Bookmark { path: string, category: string, note: string }
 
 export component App inherits Window {
     title: "Dny Manager 3.0";
+    icon: @image-url("../../img/dfy.jpg");
     preferred-width: 1100px;
     preferred-height: 730px;
     min-width: 800px;
@@ -166,83 +19,1014 @@ export component App inherits Window {
     in-out property <bool> dark: false;
     in-out property <int> language: 0;
     in property <[string]> devices;
-    in-out property <int> device-index: 0;
-    in property <[Entry]> phone-rows <=> phone.rows;
-    in property <[Entry]> local-rows <=> local.rows;
-    in property <string> phone-path <=> phone.path;
-    in property <string> local-path <=> local.path;
-    in property <bool> phone-busy <=> phone.busy;
-    in property <bool> local-busy <=> local.busy;
-    in property <bool> phone-failed <=> phone.failed;
-    in property <bool> local-failed <=> local.failed;
-    out property <string> heading: @tr("This computer");
+    pure callback network(string) -> bool;
+    in property <bool> left-file <=> first.file-selected;
+    in property <bool> right-file <=> second.file-selected;
+    in-out property <int> theme;
+    in-out property <bool> monet;
+    in property <int> color-source;
+    in property <[color]> dynamic-colors;
+    in property <string> memory;
+    callback sync-colors();
+    callback preferences();
+    changed dynamic-colors => { Scheme.colors = root.dynamic-colors; }
+    changed monet => { Scheme.monet = root.monet; root.preferences(); }
+    changed language => { root.preferences(); }
+    in property <[string]> history;
+    callback revisit(int, bool);
+    callback forget-path(int);
+    callback annotate(int, string, string);
+    private property <int> edit-index: -1;
+    private property <string> category;
+    private property <string> note;
+    in property <bool> left-back <=> first.can-back;
+    in property <bool> left-forward <=> first.can-forward;
+    in property <bool> right-back <=> second.can-back;
+    in property <bool> right-forward <=> second.can-forward;
+    in property <bool> readonly;
+    in property <bool> viewing;
+    in-out property <float> zoom: 1;
+    out property <length> pan-x;
+    out property <length> pan-y;
+    out property <int> turns;
+    in property <bool> gallery;
+    callback step-photo(int);
+    public function reset-photo() {
+        root.zoom = 1;
+        root.pan-x = 0px;
+        root.pan-y = 0px;
+    }
+    changed viewing => { root.turns = 0; root.reset-photo(); }
+    changed photo => { root.turns = 0; root.reset-photo(); }
+    function zoom-at(scale: float, x: length, y: length) {
+        // x and y are relative to the viewport centre, independent of image rotation.
+        let next = clamp(scale, 0.1, 16);
+        let ratio = next / root.zoom;
+        root.pan-x = x + (root.pan-x - x) * ratio;
+        root.pan-y = y + (root.pan-y - y) * ratio;
+        root.zoom = next;
+    }
+    in property <image> photo;
+    callback close-image();
+    callback drag-out(bool, int);
+    pure callback accepts-files(data-transfer) -> bool;
+    callback receive-files(bool, data-transfer) -> bool;
+    callback drop-download(bool, int);
+    in property <bool> desktop-drag;
+    in property <bool> transfer-panel;
+    in-out property <bool> run-root;
+    in property <[string]> details;
+    changed theme => { Scheme.theme = self.theme; root.preferences(); }
+    in-out property <int> device-index: -1;
+    in property <[Entry]> left-rows <=> first.rows;
+    in property <[Entry]> right-rows <=> second.rows;
+    in property <string> left-path <=> first.path;
+    in property <string> right-path <=> second.path;
+    in property <bool> left-busy <=> first.busy;
+    in property <bool> right-busy <=> second.busy;
+    in property <bool> left-failed <=> first.failed;
+    in property <bool> right-failed <=> second.failed;
+    out property <string> heading: @tr("Right pane");
+    callback edit-path(bool, string);
+    callback refresh-devices();
+    in-out property <length> left-scroll <=> first.scroll-position;
+    in-out property <length> right-scroll <=> second.scroll-position;
+    in property <string> toast;
+    private property <bool> link-open;
+    in-out property <bool> trusted;
+    in property <bool> link-busy;
+    in property <bool> remembered;
+    in-out property <string> phone-ip;
+    in-out property <string> phone-port: "5555";
+    in property <string> link-message;
+    in property <bool> dual;
+    callback link-action(int);
+    private property <bool> cable: root.device-index >= 0 && !root.network(root.devices[root.device-index]);
+    clip-field := TextInput { visible: false; width: 1px; height: 1px; }
+    public function copy-text(value: string) {
+        clip-field.text = value;
+        clip-field.select-all();
+        clip-field.copy();
+        clip-field.text = "";
+    }
+    callback copy-item(bool, int);
+    callback confirm(bool);
+    callback pick(bool, int, int);
+    callback command(bool, int);
+    callback close-editor();
+    in property <int> percent: -1;
+    callback save-text(string);
+    callback toggle-mcp();
+    in property <int> mcp-state;
+    in property <int> operation;
+    in property <int> completed;
+    in property <int> total;
+    in property <string> current;
+    in property <string> editor-path;
+    in-out property <string> draft;
+    in property <int> text-page;
+    in property <bool> more-text;
+    callback read-page(int);
+    in-out property <string> needle;
+    in-out property <string> replacement;
+    in property <string> find-label;
+    callback find-text(int);
+    pure callback line-numbers(string) -> string;
+    pure callback render-line(string) -> [Token];
+    callback preview-code();
+    in property <[string]> code-lines;
+    in-out property <bool> syntax;
+    public function highlight(start:int,end:int) {
+        root.syntax = false;
+        editor-field.highlight(start,end);
+    }
+    in-out property <string> filename;
+    in-out property <bool> editing;
+    in property <[bool]> left-marks <=> first.marks;
+    in property <[bool]> right-marks <=> second.marks;
+    in property <int> left-count <=> first.count;
+    in property <int> right-count <=> second.count;
+    private property <bool> menu-left;
+    private property <bool> menu-file;
+    private property <bool> menu-open;
+    private property <length> menu-x;
+    private property <length> menu-y;
+    function open-menu(left: bool, x: length, y: length, file: bool) {
+        root.menu-left = left;
+        root.menu-x = x;
+        root.menu-y = y;
+        root.menu-file = file;
+        root.menu-open = true;
+    }
+    in property <string> pending;
+    in property <int> conflicts;
+    callback skip-conflicts();
+    callback replace-conflicts();
+    in property <bool> replacing;
+    pure callback mode-bit(string, int) -> bool;
+    callback toggle-bit(int);
+    callback show-result(int);
+    private property <bool> conflict-dialog: root.conflicts > 0 && (root.operation == 5 || root.operation == 6);
+    private property <bool> tool-input: root.operation == 30 || root.operation == 31 || root.operation == 33;
+    in property <int> status;
+    in property <bool> transferring;
+    out property <string> dragging;
+    private property <length> dx;
+    private property <length> dy;
+    private property <int> target;
+    public function pane-at(x: length, y: length) -> int {
+        if root.page != 0 || root.viewing || root.editing || root.menu-open || root.transferring || root.pending != "" ||
+            root.left-busy || root.right-busy || root.device-index < 0 ||
+            y < first.absolute-position.y || y >= first.absolute-position.y + first.height { return 0; }
+        if !root.left-failed && x >= first.absolute-position.x && x < first.absolute-position.x + first.width { return 1; }
+        if !root.right-failed && x >= second.absolute-position.x && x < second.absolute-position.x + second.width { return 2; }
+        return 0;
+    }
+    function track(left: bool, i: int, name: string, x: length, y: length, done: bool) {
+        root.dx = x;
+        root.dy = y;
+        root.dragging = done ? "" : name;
+        if root.desktop-drag && !done && i >= 0 && !root.transferring &&
+            (x <= 4px || x >= root.width - 4px || y <= 4px || y >= root.height - 4px) {
+            root.dragging = "";
+            root.target = 0;
+            root.drag-out(left, i);
+            return;
+        }
+        root.target = root.pane-at(x, y);
+        if root.target == (left ? 1 : 2) { root.target = 0; }
+        if x >= downloads.absolute-position.x && x <= downloads.absolute-position.x + downloads.width &&
+            y >= downloads.absolute-position.y && y <= downloads.absolute-position.y + downloads.height {
+            root.target = 3;
+        }
+        if done {
+            if i >= 0 && root.target == 3 { root.drop-download(left, i); }
+            else if i >= 0 && root.target != 0 { root.copy-item(left, i); }
+            root.target = 0;
+        }
+    }
     callback change-language(int);
     callback browse(bool, int);
     callback choose-device(int);
     function apply-theme() {
         Scheme.dark = root.dark;
+        Scheme.theme = root.theme;
+        Scheme.monet = root.monet;
+        Scheme.colors = root.dynamic-colors;
         Palette.color-scheme = root.dark ? ColorScheme.dark : ColorScheme.light;
     }
     init => { root.apply-theme(); }
-    changed dark => { root.apply-theme(); }
+    changed dark => { root.apply-theme(); root.preferences(); }
+    in-out property <int> page;
+    in-out property <string> query <=> search.text;
+    in property <[Bookmark]> bookmarks;
+    in property <[string]> groups;
+    in-out property <int> group-index;
+    callback filter-group(int);
+    in property <bool> left-saved <=> first.saved;
+    in property <bool> right-saved <=> second.saved;
+    callback mark(bool);
+    callback open-bookmark(int, bool);
+    callback remove-bookmark(int);
+    callback filter(string);
+    callback sort(bool, bool);
+    changed query => { root.filter(root.query); }
+
     VerticalLayout {
-        padding: 18px;
-        spacing: 14px;
+        padding: 16px;
+        padding-left: 6px;
+        spacing: 16px;
         HorizontalLayout {
             height: 48px;
-            spacing: 12px;
-            Text {
-                text: "Dny";
-                font-size: 27px;
-                font-weight: 800;
-                color: Scheme.primary;
-                vertical-alignment: center;
+            spacing: 16px;
+            padding-left: 24px;
+            Image { source: @image-url("../../img/dfy.jpg"); width: 40px; }
+            Title { text: "Dny"; font-size: 26px; }
+            Hint { text: @tr("File manager"); font-size: 16px; }
+            Rectangle {
+                horizontal-stretch: 1;
+                background: root.page == 0 ? Scheme.surface : transparent;
+                border-radius: 24px;
+                border-color: search.has-focus ? Scheme.primary : transparent;
+                border-width: root.page == 0 ? 1px : 0px;
+                HorizontalLayout {
+                    visible: root.page == 0;
+                    padding-left: 16px;
+                    padding-right: 8px;
+                    spacing: 12px;
+                    Image { source: @image-url("icons/search.svg"); width: 20px; colorize: Scheme.muted; }
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        if root.query == "" : Hint {
+                            text: @tr("Search both folders");
+                            horizontal-alignment: left;
+                        }
+                        search := TextInput {
+                            selection-background-color: Scheme.primary;
+                            selection-foreground-color: Scheme.on-primary;
+                            vertical-alignment: center;
+                            font-size: 14px;
+                            color: Scheme.ink;
+                        }
+                    }
+                    if root.query != "" : IconAction {
+                        caption: @tr("Clear search");
+                        glyph: @image-url("icons/close.svg");
+                        invoked => { root.query = ""; }
+                    }
+                }
             }
-            Text {
-                text: @tr("File manager");
-                color: Scheme.ink;
-                font-size: 18px;
-                vertical-alignment: center;
+            Rectangle {
+                width: 282px;
+                border-radius: 24px;
+                background: chip.has-hover ? Scheme.line : Scheme.surface;
+                HorizontalLayout {
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    spacing: 10px;
+                    Rectangle {
+                        width: 10px;
+                        Rectangle {
+                            y: 19px; height: 10px; border-radius: 5px;
+                            background: root.left-busy ? Scheme.muted : root.device-index >= 0 ? #269865 : #d44c50;
+                        }
+                    }
+                    if root.device-index >= 0 && root.device-index < root.devices.length : VerticalLayout {
+                        alignment: center;
+                        Transport { network: root.network(root.devices[root.device-index]); }
+                    }
+                    Hint {
+                        text: root.device-index >= 0 && root.device-index < root.devices.length ?
+                            root.dual ? @tr("USB + LAN · Safe to unplug") : root.devices[root.device-index] : @tr("No device");
+                        overflow: elide;
+                        horizontal-stretch: 1;
+                    }
+                    Image { source: @image-url("icons/next.svg"); width: 16px; colorize: Scheme.muted; }
+                }
+                chip := TouchArea { mouse-cursor: pointer; clicked => { root.page = 2; } }
             }
-            Rectangle { horizontal-stretch: 1; }
-            if root.devices.length == 0 : Text {
-                text: @tr("No device");
-                color: Scheme.muted;
-                vertical-alignment: center;
-            }
-            if root.devices.length > 0 : ComboBox {
-                width: 228px;
-                enabled: !root.phone-busy;
-                model: root.devices;
-                current-index <=> root.device-index;
-                selected(value) => { root.choose-device(self.current-index); }
-            }
-            ComboBox {
-                width: 150px;
-                model: ["简体中文", "English"];
-                current-index <=> root.language;
-                selected(value) => { root.change-language(self.current-index); }
-            }
-            ToolButton {
-                caption: root.dark ? @tr("Light") : @tr("Dark");
-                glyph: root.dark ? @image-url("../../svg/sunlight-svgrepo-com.svg")
-                                 : @image-url("../../svg/moon-alt-svgrepo-com_white.svg");
-                invoked => { root.dark = !root.dark; }
+            VerticalLayout {
+                alignment: center;
+                IconAction {
+                    caption: root.dark ? @tr("Light") : @tr("Dark");
+                    glyph: root.dark ? @image-url("icons/sun.svg") : @image-url("icons/moon.svg");
+                    invoked => { root.dark = !root.dark; }
+                }
             }
         }
         HorizontalLayout {
-            spacing: 14px;
-            phone := Pane {
-                heading: @tr("Android device");
-                navigate(i) => { self.selected = -1; root.browse(true, i); }
-                up => { self.selected = -1; root.browse(true, -1); }
-                refresh => { self.selected = -1; root.browse(true, -2); }
+            spacing: 8px;
+            VerticalLayout {
+                width: 88px;
+                spacing: 8px;
+                Destination {
+                    caption: @tr("Files");
+                    glyph: @image-url("icons/files.svg");
+                    active: root.page == 0;
+                    invoked => { root.page = 0; }
+                }
+                downloads := Destination {
+                    caption: root.dragging != "" ? @tr("Download") : @tr("Bookmarks");
+                    glyph: root.dragging != "" ? @image-url("icons/download.svg") : @image-url("icons/bookmark.svg");
+                    active: root.target == 3 || root.page == 1 || root.page == 5;
+                    invoked => { root.page = 1; }
+                }
+                Destination {
+                    caption: @tr("Devices");
+                    glyph: @image-url("icons/devices.svg");
+                    active: root.page == 2;
+                    invoked => { root.page = 2; }
+                }
+                Rectangle { vertical-stretch: 1; }
+                Destination {
+                    caption: @tr("Settings");
+                    glyph: @image-url("icons/settings.svg");
+                    active: root.page == 3;
+                    invoked => { root.page = 3; }
+                }
+                Destination {
+                    caption: @tr("About");
+                    glyph: @image-url("icons/about.svg");
+                    active: root.page == 4;
+                    invoked => { root.page = 4; }
+                }
             }
-            local := Pane {
-                heading: root.heading;
-                navigate(i) => { self.selected = -1; root.browse(false, i); }
-                up => { self.selected = -1; root.browse(false, -1); }
-                refresh => { self.selected = -1; root.browse(false, -2); }
+            Rectangle {
+                horizontal-stretch: 1;
+                HorizontalLayout {
+                    visible: root.page == 0;
+                    spacing: 14px;
+                    first := Pane {
+                        if root.transfer-panel : DropArea {
+                            width: parent.width; height: parent.height;
+                            can-drop(event) => {
+                                return !parent.locked && !parent.failed && !parent.busy && !parent.offline
+                                    && root.accepts-files(event.data) ? DragAction.copy : DragAction.none;
+                            }
+                            dropped(event) => {
+                                return root.receive-files(true, event.data) ? DragAction.copy : DragAction.none;
+                            }
+                        }
+                        copy-path => { root.copy-text(root.left-path); }
+                        heading: @tr("Left pane");
+                        first: true;
+                        offline: root.device-index < 0;
+                        filtered: root.query != "";
+                        target: root.target == 1;
+                        locked: root.transferring;
+                        edit-path(path) => { root.edit-path(true, path); }
+                        drag(i, name, x, y, done) => { root.track(true, i, name, x, y, done); }
+                        navigate(i) => { root.browse(true, i); }
+                        pick(i, mode) => { root.pick(true, i, mode); }
+                        menu(x, y, file) => { root.open-menu(true, x, y, file); }
+                        edit => { root.command(true, 7); }
+                        toggle-bookmark => { root.mark(true); }
+                        sort => { root.sort(true, self.reverse); }
+                    }
+                    second := Pane {
+                        if root.transfer-panel : DropArea {
+                            width: parent.width; height: parent.height;
+                            can-drop(event) => {
+                                return !parent.locked && !parent.failed && !parent.busy && !parent.offline
+                                    && root.accepts-files(event.data) ? DragAction.copy : DragAction.none;
+                            }
+                            dropped(event) => {
+                                return root.receive-files(false, event.data) ? DragAction.copy : DragAction.none;
+                            }
+                        }
+                        copy-path => { root.copy-text(root.right-path); }
+                        heading: root.heading;
+                        offline: root.device-index < 0;
+
+                        filtered: root.query != "";
+                        target: root.target == 2;
+                        locked: root.transferring;
+                        edit-path(path) => { root.edit-path(false, path); }
+                        drag(i, name, x, y, done) => { root.track(false, i, name, x, y, done); }
+                        navigate(i) => { root.browse(false, i); }
+                        pick(i, mode) => { root.pick(false, i, mode); }
+                        menu(x, y, file) => { root.open-menu(false, x, y, file); }
+                        edit => { root.command(false, 7); }
+                        toggle-bookmark => { root.mark(false); }
+                        sort => { root.sort(false, self.reverse); }
+                    }
+                }
+                if root.page != 0 : Sheet {
+                    VerticalLayout {
+                        padding: 18px;
+                        spacing: 10px;
+                        HorizontalLayout {
+                            height: 48px;
+                            spacing: 10px;
+                            Title {
+                                font-size: 26px;
+                                horizontal-stretch: 1;
+                                text: root.page == 5 ? @tr("History") : root.page == 1 ? @tr("Bookmarks") : root.page == 2 ?
+                                    @tr("Devices") : root.page == 3 ? @tr("Settings") : @tr("About");
+                            }
+                            if root.page == 1 && root.groups.length > 1 : ComboBox {
+                                width: 180px;
+                                model: root.groups;
+                                current-index <=> root.group-index;
+                                selected(value) => { root.filter-group(self.current-index); }
+                            }
+                            if root.page == 1 || root.page == 5 : Button {
+                                text: root.page == 1 ? @tr("History") : @tr("Bookmarks");
+                                clicked => { root.page = root.page == 1 ? 5 : 1; }
+                            }
+                            if root.page == 2 : Button {
+                                text: @tr("USB / LAN");
+                                clicked => { root.link-open = true; root.trusted = false; }
+                            }
+                            if root.page == 2 : Button {
+                                text: @tr("Refresh devices");
+                                enabled: !root.left-busy && !root.right-busy && !root.transferring;
+                                clicked => { root.refresh-devices(); }
+                            }
+                        }
+                        Rectangle { height: 1px; background: Scheme.line; }
+                        if root.page == 5 && root.history.length == 0 : Hint { text: @tr("No recent folders"); }
+                        if root.page == 5 : ListView {
+                            for path[i] in root.history : HorizontalLayout {
+                                height: 56px; padding-top: 8px; padding-bottom: 8px; spacing: 12px;
+                                Title { text: path; font-size: 15px; overflow: elide; horizontal-stretch: 1; }
+                                Button { text: @tr("Left pane"); clicked => { root.revisit(i,true); } }
+                                Button { text: @tr("Right pane"); clicked => { root.revisit(i,false); } }
+                                IconAction {
+                                    caption: @tr("Remove from history");
+                                    glyph: @image-url("icons/close.svg");
+                                    invoked => { root.forget-path(i); }
+                                }
+                            }
+                        }
+                        if root.page == 1 && root.bookmarks.length == 0 : Hint {
+                            text: @tr("Use the bookmark icon in either folder to save it here.");
+                        }
+                        if root.page == 1 : ListView {
+                            for item[i] in root.bookmarks : HorizontalLayout {
+                                height: 64px;
+                                padding-top: 12px;
+                                padding-bottom: 12px;
+                                spacing: 12px;
+                                Badge {
+                                    glyph: @image-url("icons/phone.svg");
+                                }
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    Title { text: item.path; overflow: elide; font-size: 15px; }
+                                    Hint { text: (item.category == "" ? @tr("Default") : item.category) + "   " + item.note; overflow: elide; }
+                                }
+                                Button {
+                                    text: @tr("Edit");
+                                    clicked => { root.category = item.category; root.note = item.note; root.edit-index = i; }
+                                }
+                                Button {
+                                    text: @tr("Left pane");
+                                    enabled: !root.transferring && !root.left-busy && !root.right-busy;
+                                    clicked => { root.open-bookmark(i, true); }
+                                }
+                                Button {
+                                    text: @tr("Right pane");
+                                    enabled: !root.transferring && !root.left-busy && !root.right-busy;
+                                    clicked => { root.open-bookmark(i, false); }
+                                }
+                                IconAction {
+                                    caption: @tr("Remove bookmark");
+                                    glyph: @image-url("icons/close.svg");
+                                    invoked => { root.remove-bookmark(i); }
+                                }
+                            }
+                        }
+                        if root.page == 2 : Rectangle {
+                            height: 104px;
+                            background: Scheme.background;
+                            border-radius: 18px;
+                            HorizontalLayout {
+                                padding: 16px;
+                                spacing: 12px;
+                                IconAction {
+                                    caption: @tr("Copy MCP URL");
+                                    glyph: @image-url("icons/copy.svg");
+                                    invoked => { root.copy-text("http://127.0.0.1:8744/mcp"); }
+                                }
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    Title { text: "MCP    ·    http://127.0.0.1:8744/mcp"; font-size: 16px; }
+                                    Hint {
+                                        text: root.mcp-state == 2 ? @tr("Running · follows verified connections") :
+                                            root.mcp-state == 1 ? @tr("Starting…") : root.mcp-state == 3 ? @tr("Stopping…") :
+                                            root.mcp-state < 0 ? @tr("Cannot start MCP. Check port 8744.") :
+                                            @tr("Stopped. Local clients can change files when enabled.");
+                                        wrap: word-wrap;
+                                    }
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    Button {
+                                        width: 156px;
+                                        text: root.mcp-state > 0 ? @tr("Stop MCP") : @tr("Start MCP");
+                                        enabled: root.mcp-state == 2 || (root.mcp-state <= 0 && root.device-index >= 0 && !root.left-busy);
+                                        clicked => { root.toggle-mcp(); }
+                                    }
+                                }
+                            }
+                        }
+                        if root.page == 2 && root.devices.length == 0 : Hint {
+                            text: @tr("Connect a device and allow USB debugging.");
+                        }
+                        if root.page == 2 : ListView {
+                            for id[i] in root.devices : HorizontalLayout {
+                                height: 68px;
+                                padding-top: 14px;
+                                padding-bottom: 14px;
+                                spacing: 16px;
+                                Badge { glyph: @image-url("icons/phone.svg"); }
+                                VerticalLayout {
+                                    alignment: center;
+                                    Transport { network: root.network(id); }
+                                }
+                                Title { text: id; horizontal-stretch: 1; overflow: elide; }
+                                Button {
+                                    text: i == root.device-index ? @tr("Selected") : @tr("Select");
+                                    enabled: !root.left-busy && !root.right-busy && !root.transferring && root.mcp-state <= 0 && i != root.device-index;
+                                    clicked => { root.choose-device(i); root.page = 0; }
+                                }
+                            }
+                        }
+                        if root.page == 3 : HorizontalLayout {
+                            height: 64px;
+                            padding-top: 4px;
+                            padding-bottom: 4px;
+                            spacing: 16px;
+                            VerticalLayout {
+                                alignment: center;
+                                Badge { glyph: @image-url("icons/language.svg"); }
+                            }
+                            Title { text: @tr("Language"); horizontal-stretch: 1; }
+                            ComboBox {
+                                width: 184px;
+                                model: ["简体中文", "English"];
+                                current-index <=> root.language;
+                                selected(value) => { root.change-language(self.current-index); }
+                            }
+                        }
+                        if root.page == 3 : HorizontalLayout {
+                            height: 64px;
+                            padding-top: 12px;
+                            padding-bottom: 12px;
+                            spacing: 16px;
+                            Badge { glyph: @image-url("icons/moon.svg"); }
+                            Title { text: @tr("Dark theme"); horizontal-stretch: 1; }
+                            Switch { checked <=> root.dark; }
+                        }
+                        if root.page == 3 : HorizontalLayout {
+                            height: 60px;
+                            spacing: 12px;
+                            Title { text: @tr("Theme color"); horizontal-stretch: 1; }
+                            for tone[i] in Scheme.swatches : Rectangle {
+                                width: 46px;
+                                Rectangle {
+                                    y: 7px; height: 46px;
+                                    border-width: 2px; border-radius: 23px;
+                                    border-color: !root.monet && root.theme == i ? Scheme.primary : swatch.has-hover ? Scheme.muted : transparent;
+                                    Rectangle {
+                                        x: 5px; y: 5px; width: 36px; height: 36px;
+                                        background: tone; border-radius: 18px;
+                                        if !root.monet && root.theme == i : Image {
+                                            x: 6px; y: 6px; width: 24px; height: 24px;
+                                            source: @image-url("icons/check.svg");
+                                        }
+                                    }
+                                }
+                                swatch := TouchArea { mouse-cursor: pointer; clicked => { root.monet = false; root.theme = i; } }
+                            }
+                        }
+                        if root.page == 3 : HorizontalLayout {
+                            height: 60px; spacing: 14px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                Title { text: @tr("Dynamic color (Monet)"); }
+                                Hint {
+                                    text: !root.monet ? @tr("Using manual colors") : root.color-source == 1 ? @tr("Android system colors") :
+                                        root.color-source == 3 ? @tr("Last saved phone colors") : root.color-source == 2 ? @tr("Wallpaper color fallback") : root.color-source == 0 ?
+                                        @tr("Syncing…") : @tr("Colors unavailable. Using saved theme.");
+                                }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                Button {
+                                    text: @tr("Refresh colors"); enabled: root.monet && root.color-source != 0 && root.device-index >= 0;
+                                    clicked => { root.sync-colors(); }
+                                }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                Switch { checked <=> root.monet; }
+                            }
+                        }
+                        if root.page == 4 : HorizontalLayout {
+                            height: 56px;
+                            spacing: 16px;
+                            Image { source: @image-url("../../img/dfy.jpg"); width: 56px; }
+                            Title { text: "Dny Manager 3.0  ·  " + @tr("Preview"); horizontal-stretch: 1; }
+                        }
+                        if root.page == 4 : Hint { text: "C++20   /   Slint   /   Material Design 3"; }
+                        if root.page == 3 || root.page == 4 : Rectangle { vertical-stretch: 1; }
+                    }
+                }
+            }
+        }
+        if root.page == 0 && root.memory != "" : Hint {
+            height: 18px; text: @tr("Phone RAM") + "    " + root.memory; horizontal-alignment: right;
+        }
+    }
+    if root.link-open : Rectangle {
+        background: #0006;
+        TouchArea {}
+        Sheet {
+            width: 632px; height: 426px;
+            VerticalLayout {
+                padding: 22px; spacing: 12px;
+                HorizontalLayout {
+                    height: 36px;
+                    Title { text: @tr("USB / LAN"); horizontal-stretch: 1; }
+                    Hint { text: root.device-index >= 0 ? root.devices[root.device-index] : @tr("No device"); }
+                    IconAction {
+                        glyph: @image-url("icons/close.svg"); caption: @tr("Close");
+                        invoked => { root.link-open = false; }
+                    }
+                }
+                Hint { text: @tr("ADB TCP is unencrypted. Only use a trusted LAN. Restore USB before leaving."); wrap: word-wrap; }
+                HorizontalLayout {
+                    height: 52px; spacing: 10px;
+                    LineEdit { text <=> root.phone-ip; placeholder-text: @tr("Phone IPv4"); horizontal-stretch: 1; }
+                    LineEdit { text <=> root.phone-port; width: 118px; }
+                    Button { text: @tr("Read IP"); enabled: root.device-index >= 0 && !root.link-busy; clicked => { root.link-action(1); } }
+                }
+                HorizontalLayout {
+                    height: 40px; spacing: 12px;
+                    Switch { checked <=> root.trusted; }
+                    Title { text: @tr("I trust this LAN"); horizontal-stretch: 1; }
+                    if root.remembered : Hint { text: @tr("Auto switch saved"); color: Scheme.primary; }
+                }
+                HorizontalLayout {
+                    height: 40px; spacing: 8px;
+                    Button { text: @tr("Enable auto switch"); enabled: root.trusted && root.cable && !root.link-busy; clicked => { root.link-action(2); } }
+                    Button { text: @tr("Enable once"); enabled: root.trusted && root.cable && !root.link-busy; clicked => { root.link-action(3); } }
+                    Button { text: @tr("Connect"); enabled: root.trusted && root.phone-ip != "" && !root.link-busy; clicked => { root.link-action(4); } }
+                }
+                HorizontalLayout {
+                    height: 40px; spacing: 10px;
+                    Button { text: @tr("USB only"); secondary: true; enabled: root.device-index >= 0 && !root.link-busy; clicked => { root.link-action(5); } }
+                    Button { text: @tr("Forget auto switch"); secondary: true; enabled: root.remembered && !root.link-busy; clicked => { root.link-action(6); } }
+                }
+                Hint { text: root.link-busy ? @tr("Checking connection…") : root.link-message;
+                    color: Scheme.primary; wrap: word-wrap; vertical-stretch: 1; }
+            }
+        }
+    }
+    if root.edit-index >= 0 : Rectangle {
+        background: #0006;
+        TouchArea {}
+        Sheet {
+            width: 490px; height: 300px;
+            VerticalLayout {
+                padding: 24px; spacing: 12px;
+                Title { text: @tr("Edit bookmark"); }
+                LineEdit { text <=> root.category; placeholder-text: @tr("Group"); }
+                LineEdit { text <=> root.note; placeholder-text: @tr("Note"); }
+                HorizontalLayout {
+                    alignment: end; spacing: 12px;
+                    Button { secondary: true; text: @tr("Cancel"); clicked => { root.edit-index = -1; } }
+                    Button { text: @tr("Save"); clicked => { root.annotate(root.edit-index, root.category, root.note); root.edit-index = -1; } }
+                }
+            }
+        }
+    }
+    if root.dragging != "" : Rectangle {
+        x: min(root.dx + 12px, root.width - self.width);
+        y: min(root.dy + 12px, root.height - self.height);
+        width: 190px; height: 38px; border-radius: 16px;
+        background: Scheme.selected;
+        Hint { text: root.dragging; overflow: elide; horizontal-alignment: center; }
+    }
+    if root.menu-open : Rectangle {
+        TouchArea {
+            pointer-event(e) => { if e.kind == PointerEventKind.down { root.menu-open = false; } }
+        }
+        FileMenu {
+            max-menu-height: parent.height - 16px;
+            transfer-panel: root.transfer-panel;
+            x: min(root.menu-x, parent.width - self.width - 8px);
+            y: min(root.menu-y, parent.height - self.height - 8px);
+            count: root.menu-left ? root.left-count : root.right-count;
+            file: root.menu-file;
+            command(action) => { root.menu-open = false; root.command(root.menu-left, action); }
+        }
+    }
+    Rectangle {
+        visible: root.editing;
+        background: Scheme.background;
+        TouchArea {}
+        VerticalLayout {
+            padding: 22px; spacing: 16px;
+            HorizontalLayout {
+                height: 44px; spacing: 12px;
+                Title { text: root.editor-path; overflow: elide; horizontal-stretch: 1; }
+                Button {
+                    secondary: true; text: root.syntax ? @tr("Text") : @tr("Highlight");
+                    clicked => { if root.syntax { root.syntax = false; } else { root.preview-code(); } }
+                }
+                Button { secondary: true; text: @tr("Close"); clicked => { root.close-editor(); } }
+                if !root.readonly : Button { text: @tr("Save"); clicked => { root.save-text(root.draft); } }
+            }
+            if root.readonly : HorizontalLayout {
+                height: 40px; spacing: 10px;
+                Hint { text: @tr("Read-only · page") + " " + (root.text-page + 1); horizontal-stretch: 1; }
+                Button { text: @tr("Previous"); enabled: root.text-page > 0; clicked => { root.read-page(-1); } }
+                Button { text: @tr("Next"); enabled: root.more-text; clicked => { root.read-page(1); } }
+            }
+            HorizontalLayout {
+                height: 52px; spacing: 8px;
+                LineEdit { text <=> root.needle; placeholder-text: @tr("Find"); horizontal-stretch: 1; accepted => { root.find-text(0); } }
+                if !root.readonly : LineEdit { text <=> root.replacement; placeholder-text: @tr("Replace with"); horizontal-stretch: 1; }
+                Button { text: @tr("Find next"); enabled: root.needle != ""; clicked => { root.find-text(0); } }
+                if !root.readonly : Button { secondary: true; text: @tr("Replace"); enabled: root.needle != ""; clicked => { root.find-text(1); } }
+                if !root.readonly : Button { secondary: true; text: @tr("Replace all"); enabled: root.needle != ""; clicked => { root.find-text(2); } }
+            }
+            if root.find-label != "" : Hint { text: root.find-label; height: 18px; }
+            Rectangle {
+                vertical-stretch: 1;
+                editor-field := TextEdit {
+                    visible: !root.syntax;
+                    text <=> root.draft;
+                    read-only: root.readonly;
+                    code: true;
+                    numbers: root.editing ? root.line-numbers(root.draft) : "";
+                }
+                if root.syntax : ListView {
+                    for line[i] in root.code-lines : Rectangle {
+                        height: 24px; clip: true;
+                        background: mod(i,2)==0 ? Scheme.surface : Scheme.background;
+                        HorizontalLayout {
+                            padding-left: 8px; alignment: start;
+                            Hint { width: 68px; text: i + 1; }
+                            for part in root.render-line(line) : Text {
+                                text: part.value; font-size: 15px;
+                                color: part.style == 1 ? Scheme.primary : part.style == 2 ? Scheme.secondary :
+                                    part.style == 3 ? Scheme.muted : part.style == 4 ? (Scheme.dark ? #ffb583 : #924200) : Scheme.ink;
+                                font-weight: part.style == 1 ? 700 : 400;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if root.viewing : Rectangle {
+        background: Scheme.background;
+
+        TouchArea {}
+        VerticalLayout {
+            padding: 16px; spacing: 12px;
+            HorizontalLayout {
+                height: 42px; spacing: 8px;
+                Title { text: root.editor-path; horizontal-stretch: 1; overflow: elide; }
+                IconAction { glyph: @image-url("icons/back.svg"); caption: @tr("Previous image"); enabled: root.gallery; invoked => { root.step-photo(-1); } }
+                IconAction { glyph: @image-url("icons/next.svg"); caption: @tr("Next image"); enabled: root.gallery; invoked => { root.step-photo(1); } }
+                IconAction { glyph: @image-url("icons/rotate.svg"); caption: @tr("Rotate clockwise"); invoked => { root.turns = mod(root.turns + 1,4); root.reset-photo(); } }
+                Button { text: "−"; clicked => { root.zoom-at(root.zoom / 1.25,0px,0px); } }
+                Button { text: round(root.zoom * 100) + "%"; clicked => { root.reset-photo(); } }
+                Button { text: "+"; clicked => { root.zoom-at(root.zoom * 1.25,0px,0px); } }
+                Button { secondary: true; text: @tr("Close"); clicked => { root.close-image(); } }
+            }
+            Rectangle {
+                clip: true;
+                vertical-stretch: 1;
+                Image {
+                    source: root.photo;
+                    width: (mod(root.turns,2) == 0 ? parent.width : parent.height) * root.zoom;
+                    height: (mod(root.turns,2) == 0 ? parent.height : parent.width) * root.zoom;
+                    x: (parent.width - self.width)/2 + root.pan-x;
+                    y: (parent.height - self.height)/2 + root.pan-y;
+                    transform-rotation: root.turns * 90deg;
+                    image-fit: contain;
+                }
+                TouchArea {
+                    property <length> px;
+                    property <length> py;
+                    mouse-cursor: self.pressed ? MouseCursor.grabbing : MouseCursor.grab;
+                    pointer-event(e) => {
+                        if e.kind == PointerEventKind.down { self.px = root.pan-x; self.py = root.pan-y; }
+                    }
+                    moved => {
+                        if self.pressed {
+                            root.pan-x = self.px + self.mouse-x - self.pressed-x;
+                            root.pan-y = self.py + self.mouse-y - self.pressed-y;
+                        }
+                    }
+                    double-clicked => { root.reset-photo(); }
+                    scroll-event(e) => {
+                        if e.delta-y == 0px { return reject; }
+                        root.zoom-at(root.zoom * (e.delta-y > 0px ? 1.2 : 1 / 1.2),
+                                     self.mouse-x - self.width/2, self.mouse-y - self.height/2);
+                        return accept;
+                    }
+                }
+            }
+        }
+    }
+    if root.status > 1 && root.pending == "" : Rectangle {
+        width: 540px; height: 44px; border-radius: 18px;
+        y: root.height - 76px;
+        background: Scheme.ink;
+        Hint {
+            color: Scheme.surface;
+            horizontal-alignment: center;
+            text: root.status == 17 ? root.toast : root.status == 2 ? @tr("Completed") :
+                  root.status == 19 ? @tr("Search or checksum failed. Check access.") :
+                  root.status == 20 ? @tr("Archive failed. Check bsdtar, permissions and name conflicts.") :
+                  root.status == 3 ? @tr("Stopped. Check permissions and duplicate names.") + "  " + root.completed + "/" + root.total :
+                  root.status == 4 ? @tr("Enter an absolute Android path starting with /") :
+                  root.status == 6 ? @tr("Enter a valid file name without slashes.") :
+                  root.status == 7 ? @tr("Cannot open file. Check UTF-8 and size limits.") :
+                  root.status == 16 ? @tr("Invalid local path.") :
+                  root.status == 13 ? @tr("Only .sh scripts and executable ELF files can run.") :
+                  root.status == 14 ? @tr("Drag cancelled. Hold until the desktop cursor appears.") :
+                  root.status == 15 ? @tr("Cannot preview this image.") :
+                  root.status == 9 ? @tr("Cannot read file information.") :
+                  root.status == 10 ? @tr("Cannot change permissions on this path.") :
+                  root.status == 11 ? @tr("Could not open the terminal. Check ADB and the terminal app.") :
+                  root.status == 8 ? @tr("Save failed. Check access or external changes.") :
+                  @tr("Drop files or folders into an open pane.");
+        }
+    }
+    if root.transferring : Rectangle {
+        background: #0004;
+        TouchArea {}
+        Sheet {
+            width: 440px; height: 144px;
+            VerticalLayout {
+                padding: 24px; spacing: 12px;
+                HorizontalLayout {
+                    spacing: 12px;
+                    Spinner { width: 24px; height: 24px; }
+                    Title { text: @tr("Processing") + "   " + root.completed + " / " + root.total; horizontal-stretch: 1; }
+                }
+                HorizontalLayout {
+                    Hint { text: root.current; overflow: elide; horizontal-stretch: 1; }
+                    if root.percent >= 0 : Hint { text: root.percent + "%"; }
+                }
+                Rectangle {
+                    height: 6px; background: Scheme.selected; border-radius: 3px;
+                    Rectangle {
+                        width: parent.width * (root.completed + max(0, root.percent) / 100) / max(1, root.total);
+                        background: Scheme.primary; border-radius: 3px;
+                    }
+                }
+            }
+        }
+    }
+    if root.pending != "" : Rectangle {
+        background: #0006;
+        TouchArea {}
+        Sheet {
+            width: 550px;
+            height: min(root.height - 32px, root.operation == 18 ? 440px :
+                root.operation == 16 ? 444px : root.operation == 34 ? 520px : root.operation == 35 ? 358px :
+                root.conflict-dialog || root.tool-input ? 370px :
+                root.operation == 13 ? 302px : root.operation <= 3 ? (root.status == 6 ? 276px : 244px) : 310px);
+            VerticalLayout {
+                padding: 24px; spacing: 14px;
+                Title {
+                    text: root.operation == 30 ? @tr("Create archive") : root.operation == 31 ? @tr("Extract to folder") :
+                          root.operation == 33 ? @tr("Search subfolders") : root.operation == 34 ? @tr("Search results") :
+                          root.operation == 35 ? @tr("File checksums") :
+                          root.conflict-dialog && root.replacing ? @tr("Overwrite and merge?") :
+                          root.operation == 21 ? @tr("Upload from computer") : root.operation == 19 ? @tr("Download to computer") : root.operation == 18 ? @tr("Properties") :
+                          root.operation == 16 ? @tr("Change permissions") :
+                          root.operation == 13 ? @tr("Run this file?") :
+                          root.operation == 1 ? @tr("New file") : root.operation == 2 ? @tr("New folder") :
+                          root.operation == 3 ? @tr("Rename") : root.operation == 4 ? @tr("Delete permanently?") :
+                          root.operation == 6 ? @tr("Move without overwriting?") :
+                          root.operation == 12 ? @tr("Discard unsaved changes?") :
+                          root.operation == 10 ? @tr("Save changes?") : @tr("Copy without overwriting?");
+                }
+                if root.operation == 34 : ListView {
+                    for item[i] in root.details : HorizontalLayout {
+                        spacing: 8px; height: 54px;
+                        Hint { text: item; wrap: char-wrap; overflow: elide; horizontal-stretch: 1; }
+                        IconAction { caption: @tr("Copy path"); glyph: @image-url("icons/copy.svg"); invoked => { root.copy-text(item); } }
+                        Button { text: @tr("Locate"); clicked => { root.show-result(i); } }
+                    }
+                }
+                if root.operation == 34 : Hint { text: root.details.length == 0 ? @tr("No results") : @tr("Results") + "  " + root.details.length + " / 500"; }
+                if root.operation == 35 : TextEdit { read-only: true; text: root.pending; }
+                if root.operation != 34 && root.operation != 35 : ListView {
+                    for path in [root.pending] : Hint {
+                        text: path;
+                        wrap: char-wrap;
+                        horizontal-alignment: left;
+                        height: self.preferred-height;
+                    }
+                }
+                if root.tool-input : VerticalLayout {
+                    spacing: 8px;
+                    Hint { text: root.operation == 30 ? @tr("Archive name · .zip, .tar, .tar.gz or .tgz") :
+                        root.operation == 31 ? @tr("New folder in this directory") : @tr("File name · * and ? supported · first 500 matches"); }
+                    LineEdit { text <=> root.filename; accepted => { root.confirm(true); } }
+                }
+                if root.operation == 21 : VerticalLayout {
+                    spacing: 6px;
+                    Hint { text: root.status == 16 ? @tr("Invalid local path.") : @tr("One absolute path per line"); }
+                    TextEdit { text <=> root.filename; height: 104px; }
+                }
+                if root.operation == 18 : VerticalLayout {
+                    spacing: 4px;
+                    for label[i] in [@tr("Type"), @tr("Size"), @tr("Permissions"), @tr("Owner"),
+                        @tr("Group"), @tr("Modified"), @tr("Inode")] : HorizontalLayout {
+                        height: 32px;
+                        Hint { text: label; width: 116px; }
+                        Hint {
+                            text: i == 0 && root.details[i] == "directory" ? @tr("Folder") :
+                                i == 0 && root.details[i] == "regular file" ? @tr("File") :
+                                i == 0 && root.details[i] == "symbolic link" ? @tr("Symbolic link") : root.details[i];
+                            color: Scheme.ink;
+                            overflow: elide;
+                            horizontal-stretch: 1;
+                        }
+                    }
+                }
+                if root.operation == 13 : VerticalLayout {
+                    spacing: 8px;
+                    Hint { text: @tr("Open an interactive terminal. Only run trusted files."); }
+                    HorizontalLayout {
+                        height: 42px;
+                        Hint { text: @tr("Run as Root"); horizontal-stretch: 1; }
+                        Switch { checked <=> root.run-root; }
+                    }
+                }
+                if root.operation == 16 : VerticalLayout {
+                    spacing: 8px;
+                    Hint { text: @tr("Current permissions") + "   " + root.details[2]; }
+                    for who[row-index] in [@tr("Owner"), @tr("Group"), @tr("Others")] : HorizontalLayout {
+                        height: 34px; spacing: 8px;
+                        Hint { text: who; width: 82px; }
+                        for permission[col] in [@tr("Read"), @tr("Write"), @tr("Execute")] : cell := Rectangle {
+                            property <int> bit: 8 - row-index * 3 - col;
+                            property <bool> checked: root.mode-bit(root.filename, self.bit);
+                            background: checked ? Scheme.selected : Scheme.background;
+                            border-radius: 10px;
+                            HorizontalLayout {
+                                padding-left: 10px; spacing: 6px;
+                                Image { width: 16px; opacity: cell.checked ? 1 : 0; source: @image-url("icons/check.svg"); colorize: Scheme.on-selected; }
+                                Hint { text: permission; color: Scheme.ink; horizontal-stretch: 1; }
+                            }
+                            TouchArea { mouse-cursor: pointer; clicked => { root.toggle-bit(parent.bit); } }
+                        }
+                    }
+                    LineEdit {
+                        text <=> root.filename;
+                        placeholder-text: "644, 755…";
+                        accepted => { root.confirm(true); }
+                    }
+                    Hint { text: @tr("Enter 3 or 4 octal digits. Applies only to this item."); }
+                }
+                if root.operation <= 3 : LineEdit {
+                    text <=> root.filename;
+                    placeholder-text: @tr("Name");
+                    accepted => { root.confirm(true); }
+                }
+                if root.status == 12 : Hint { text: @tr("Only digits 0–7 are allowed."); }
+                if root.status == 18 : Hint { text: @tr("Check the name, suffix and target folder."); }
+                if root.status == 6 : Hint { text: @tr("Enter a valid file name without slashes."); }
+                if root.operation == 4 : Hint { text: @tr("Folders and their contents will be deleted."); }
+                if root.conflict-dialog && !root.replacing : Hint {
+                    text: @tr("Name conflicts") + "  × " + root.conflicts + "   ·   " + @tr("New names shown above");
+                    color: Scheme.primary;
+                }
+                if root.conflict-dialog && root.replacing : Hint {
+                    text: @tr("Matching files will be replaced, including inside merged folders. This cannot be undone.");
+                    wrap: word-wrap; color: Scheme.dark ? #ffb4ab : #ba1a1a;
+                }
+                if root.conflict-dialog && !root.replacing : Button {
+                    secondary: true; text: @tr("Overwrite files and merge folders…"); clicked => { root.replace-conflicts(); }
+                }
+                HorizontalLayout {
+                    alignment: end; spacing: 12px;
+                    if root.operation == 35 : Button { secondary: true; text: @tr("Copy"); clicked => { root.copy-text(root.pending); } }
+                    if root.operation != 18 && root.operation != 34 && root.operation != 35 : Button { secondary: true; text: @tr("Cancel"); clicked => { root.confirm(false); } }
+                    if root.conflict-dialog && !root.replacing : Button {
+                        secondary: true; text: @tr("Skip conflicts"); clicked => { root.skip-conflicts(); }
+                    }
+                    Button {
+                        text: root.conflict-dialog ? (root.replacing ? @tr("Confirm overwrite") : @tr("Keep both")) :
+                            root.operation == 34 || root.operation == 35 ? @tr("Close") :
+                            root.operation == 18 ? @tr("Close") : root.operation == 13 ? @tr("Run") : root.operation == 4 ? @tr("Delete") : @tr("Confirm");
+                        clicked => { root.confirm(true); }
+                    }
+                }
             }
         }
     }

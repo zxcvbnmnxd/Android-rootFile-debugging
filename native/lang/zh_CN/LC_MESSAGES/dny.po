@@ -55,3 +55,815 @@ msgstr "深色"
 msgctxt "App"
 msgid "Android device"
 msgstr "Android 设备"
+
+msgctxt "Pane"
+msgid "Remove bookmark"
+msgstr "移除书签"
+
+msgctxt "Pane"
+msgid "Bookmark folder"
+msgstr "收藏文件夹"
+
+msgctxt "Pane"
+msgid "Home"
+msgstr "主目录"
+
+msgctxt "Pane"
+msgid "Name"
+msgstr "名称"
+
+msgctxt "Pane"
+msgid "Type"
+msgstr "类型"
+
+msgctxt "Pane"
+msgid "Type / size"
+msgstr "类型 / 大小"
+
+msgctxt "Pane"
+msgid "Connect a device and allow USB debugging."
+msgstr "请连接设备并允许 USB 调试。"
+
+msgctxt "Pane"
+msgid "No matching files"
+msgstr "没有匹配的文件"
+
+msgctxt "Pane"
+msgid "File"
+msgstr "文件"
+
+msgctxt "App"
+msgid "Search both folders"
+msgstr "搜索两栏当前目录"
+
+msgctxt "App"
+msgid "Clear search"
+msgstr "清空搜索"
+
+msgctxt "App"
+msgid "Files"
+msgstr "文件"
+
+msgctxt "App"
+msgid "Bookmarks"
+msgstr "书签"
+
+msgctxt "App"
+msgid "Devices"
+msgstr "设备"
+
+msgctxt "App"
+msgid "Settings"
+msgstr "设置"
+
+msgctxt "App"
+msgid "About"
+msgstr "关于"
+
+msgctxt "App"
+msgid "Refresh devices"
+msgstr "刷新设备"
+
+msgctxt "App"
+msgid "Use the bookmark icon in either folder to save it here."
+msgstr "点击任一栏上方的书签图标，即可收藏当前目录。"
+
+msgctxt "App"
+msgid "Open"
+msgstr "打开"
+
+msgctxt "App"
+msgid "Remove bookmark"
+msgstr "移除书签"
+
+msgctxt "App"
+msgid "Connect a device and allow USB debugging."
+msgstr "请连接设备并允许 USB 调试。"
+
+msgctxt "App"
+msgid "Selected"
+msgstr "已选择"
+
+msgctxt "App"
+msgid "Select"
+msgstr "选择"
+
+msgctxt "App"
+msgid "Language"
+msgstr "界面语言"
+
+msgctxt "App"
+msgid "Dark theme"
+msgstr "深色主题"
+
+msgctxt "App"
+msgid "Preview"
+msgstr "预览版"
+
+msgctxt "App"
+msgid "No recent folders"
+msgstr "暂无目录历史"
+
+msgctxt "App"
+msgid "Remove from history"
+msgstr "从历史记录移除"
+
+msgctxt "FileMenu"
+msgid "Show folder in other pane"
+msgstr "在另一栏打开当前目录"
+
+msgctxt "FileMenu"
+msgid "Select same extension"
+msgstr "选中同扩展名文件"
+
+msgctxt "Pane"
+msgid "Cannot open folder. Check the path, Root access and connection."
+msgstr "无法打开目录，请检查路径、Root 权限和设备连接。"
+
+msgctxt "App"
+msgid "Right pane"
+msgstr "右栏"
+
+msgctxt "App"
+msgid "Left pane"
+msgstr "左栏"
+
+msgctxt "App"
+msgid "Copying…"
+msgstr "正在复制…"
+
+msgctxt "App"
+msgid "Copied"
+msgstr "已复制"
+
+msgctxt "App"
+msgid "Copy failed. Check permissions or duplicate names."
+msgstr "复制失败，请检查权限、同名文件或目标路径。"
+
+msgctxt "App"
+msgid "Enter an absolute Android path starting with /"
+msgstr "请输入以 / 开头的手机绝对路径"
+
+msgctxt "App"
+msgid "Drop one regular file into an open pane."
+msgstr "请将单个普通文件拖入已打开的目录。"
+
+msgctxt "App"
+msgid "Copy without overwriting?"
+msgstr "确认复制？同名文件不会覆盖"
+
+msgctxt "App"
+msgid "Cancel"
+msgstr "取消"
+
+msgctxt "App"
+msgid "Copy"
+msgstr "复制"
+
+msgctxt "App"
+msgid "Starting…"
+msgstr "启动中…"
+
+msgctxt "App"
+msgid "Stopping…"
+msgstr "停止中…"
+
+msgctxt "App"
+msgid "Stopped. Local clients can change files when enabled."
+msgstr "未启动。开启后本机客户端可读写手机文件。"
+
+msgctxt "App"
+msgid "Stop MCP"
+msgstr "停止 MCP"
+
+msgctxt "App"
+msgid "Start MCP"
+msgstr "启动 MCP"
+
+msgctxt "App"
+msgid "Close"
+msgstr "关闭"
+
+msgctxt "App"
+msgid "Save"
+msgstr "保存"
+
+msgctxt "App"
+msgid "Completed"
+msgstr "操作完成"
+
+msgctxt "App"
+msgid "Stopped. Check permissions and duplicate names."
+msgstr "已停止，请检查权限和同名文件。已完成"
+
+msgctxt "App"
+msgid "Enter a valid file name without slashes."
+msgstr "请输入有效的文件名，不能包含斜杠。"
+
+msgctxt "App"
+msgid "Open a UTF-8 text file up to 1 MiB."
+msgstr "无法读取，请选择 1 MiB 以内的 UTF-8 文本文件。"
+
+msgctxt "App"
+msgid "Save failed. Check access or external changes."
+msgstr "保存失败，请检查权限、文件大小或外部修改。"
+
+msgctxt "App"
+msgid "Processing"
+msgstr "正在处理"
+
+msgctxt "App"
+msgid "New file"
+msgstr "新建文件"
+
+msgctxt "App"
+msgid "New folder"
+msgstr "新建文件夹"
+
+msgctxt "App"
+msgid "Rename"
+msgstr "重命名"
+
+msgctxt "App"
+msgid "Delete permanently?"
+msgstr "确认永久删除？"
+
+msgctxt "App"
+msgid "Move without overwriting?"
+msgstr "确认移动？同名项目不会覆盖"
+
+msgctxt "App"
+msgid "Save changes?"
+msgstr "确认保存修改？"
+
+msgctxt "App"
+msgid "Name"
+msgstr "名称"
+
+msgctxt "App"
+msgid "Folders and their contents will be deleted."
+msgstr "文件夹及其所有内容都将被删除，无法撤销。"
+
+msgctxt "App"
+msgid "Delete"
+msgstr "删除"
+
+msgctxt "App"
+msgid "Confirm"
+msgstr "确认"
+
+msgctxt "Pane"
+msgid "More actions"
+msgstr "更多操作"
+
+msgctxt "Pane"
+msgid "Selected"
+msgstr "已选"
+
+msgctxt "FileMenu"
+msgid "Edit text"
+msgstr "编辑文本"
+
+msgctxt "FileMenu"
+msgid "New file"
+msgstr "新建文件"
+
+msgctxt "FileMenu"
+msgid "New folder"
+msgstr "新建文件夹"
+
+msgctxt "FileMenu"
+msgid "Rename"
+msgstr "重命名"
+
+msgctxt "FileMenu"
+msgid "Copy to other pane"
+msgstr "复制到另一栏"
+
+msgctxt "FileMenu"
+msgid "Move to other pane"
+msgstr "移动到另一栏"
+
+msgctxt "FileMenu"
+msgid "Select all"
+msgstr "全选"
+
+msgctxt "FileMenu"
+msgid "Clear selection"
+msgstr "取消选择"
+
+msgctxt "FileMenu"
+msgid "Delete"
+msgstr "删除"
+
+msgctxt "App"
+msgid "Discard unsaved changes?"
+msgstr "放弃尚未保存的修改？"
+
+msgctxt "App"
+msgid "Theme color"
+msgstr "主题配色"
+
+msgctxt "App"
+msgid "Cannot read file information."
+msgstr "无法读取文件信息。"
+
+msgctxt "App"
+msgid "Cannot change permissions on this path."
+msgstr "无法修改权限，当前存储位置可能不支持此操作。"
+
+msgctxt "App"
+msgid "Could not open the terminal. Check ADB and the terminal app."
+msgstr "无法打开终端，请检查 ADB 和终端程序。"
+
+msgctxt "App"
+msgid "Properties"
+msgstr "详细信息"
+
+msgctxt "App"
+msgid "Change permissions"
+msgstr "修改权限"
+
+msgctxt "App"
+msgid "Run this file?"
+msgstr "确认执行文件？"
+
+msgctxt "App"
+msgid "Type"
+msgstr "类型"
+
+msgctxt "App"
+msgid "Size"
+msgstr "大小"
+
+msgctxt "App"
+msgid "Permissions"
+msgstr "权限"
+
+msgctxt "App"
+msgid "Owner"
+msgstr "所有者"
+
+msgctxt "App"
+msgid "Group"
+msgstr "用户组"
+
+msgctxt "App"
+msgid "Modified"
+msgstr "修改时间"
+
+msgctxt "App"
+msgid "Inode"
+msgstr "索引节点"
+
+msgctxt "App"
+msgid "Open an interactive terminal. Only run trusted files."
+msgstr "将在独立终端中交互执行，请仅运行可信文件。"
+
+msgctxt "App"
+msgid "Run as Root"
+msgstr "以 Root 身份执行"
+
+msgctxt "App"
+msgid "Current permissions"
+msgstr "当前权限"
+
+msgctxt "App"
+msgid "Enter 3 or 4 octal digits. Applies only to this item."
+msgstr "输入 3 或 4 位八进制权限值，仅修改当前项目。"
+
+msgctxt "App"
+msgid "Only digits 0–7 are allowed."
+msgstr "权限值须为 3 或 4 位数字，每位只能是 0–7。"
+
+msgctxt "App"
+msgid "Run"
+msgstr "执行"
+
+msgctxt "FileMenu"
+msgid "Run file…"
+msgstr "执行文件…"
+
+msgctxt "FileMenu"
+msgid "File info"
+msgstr "文件信息"
+
+msgctxt "FileMenu"
+msgid "Folder info"
+msgstr "文件夹信息"
+
+msgctxt "FileMenu"
+msgid "Permissions…"
+msgstr "修改权限…"
+
+msgctxt "Transport"
+msgid "Network"
+msgstr "网络"
+
+msgctxt "App"
+msgid "File"
+msgstr "文件"
+
+msgctxt "App"
+msgid "Folder"
+msgstr "文件夹"
+
+msgctxt "App"
+msgid "Symbolic link"
+msgstr "符号链接"
+
+msgctxt "App"
+msgid "History"
+msgstr "目录历史"
+
+msgctxt "App"
+msgid "Default"
+msgstr "默认"
+
+msgctxt "App"
+msgid "Edit"
+msgstr "编辑"
+
+msgctxt "App"
+msgid "Dynamic color (Monet)"
+msgstr "动态莫奈取色"
+
+msgctxt "App"
+msgid "Using manual colors"
+msgstr "正在使用手动配色"
+
+msgctxt "App"
+msgid "Android system colors"
+msgstr "已同步手机系统色板"
+
+msgctxt "App"
+msgid "Wallpaper color fallback"
+msgstr "使用手机壁纸主色生成配色"
+
+msgctxt "App"
+msgid "Syncing…"
+msgstr "正在同步…"
+
+msgctxt "App"
+msgid "Colors unavailable. Using saved theme."
+msgstr "无法取色，已使用上次选择的主题"
+
+msgctxt "App"
+msgid "Refresh colors"
+msgstr "刷新配色"
+
+msgctxt "App"
+msgid "Phone RAM"
+msgstr "手机内存"
+
+msgctxt "App"
+msgid "Edit bookmark"
+msgstr "编辑书签"
+
+msgctxt "App"
+msgid "Note"
+msgstr "备注"
+
+msgctxt "App"
+msgid "Read-only preview · first 1 MiB"
+msgstr "只读预览 · 仅显示前 1 MiB"
+
+msgctxt "App"
+msgid "Only .sh scripts and executable ELF files can run."
+msgstr "仅支持 .sh 脚本和可执行的 ELF 二进制文件。"
+
+msgctxt "App"
+msgid "Drag cancelled. Hold until the desktop cursor appears."
+msgstr "拖出已取消，请按住鼠标直到出现系统拖动光标。"
+
+msgctxt "App"
+msgid "Cannot preview this image."
+msgstr "无法预览此图片。"
+
+msgctxt "App"
+msgid "Drop files or folders into an open pane."
+msgstr "请将文件或文件夹拖到已打开的目录。"
+
+msgctxt "App"
+msgid "Download to computer"
+msgstr "下载到电脑"
+
+msgctxt "Pane"
+msgid "Back"
+msgstr "后退"
+
+msgctxt "Pane"
+msgid "Forward"
+msgstr "前进"
+
+msgctxt "FileMenu"
+msgid "Open / preview"
+msgstr "打开 / 预览"
+
+msgctxt "FileMenu"
+msgid "Download to computer"
+msgstr "下载到电脑"
+
+msgctxt "App"
+msgid "Invalid local path."
+msgstr "本机路径无效。"
+
+msgctxt "App"
+msgid "Upload from computer"
+msgstr "从电脑上传"
+
+msgctxt "App"
+msgid "One absolute path per line"
+msgstr "每行输入一个本机文件或目录的绝对路径"
+
+msgctxt "FileMenu"
+msgid "Upload from computer"
+msgstr "从电脑上传"
+
+msgctxt "App"
+msgid "Download"
+msgstr "下载"
+
+msgctxt "LineEdit"
+msgid "Clear"
+msgstr "清空"
+
+msgctxt "FileMenu"
+msgid "Invert selection"
+msgstr "反选"
+
+msgctxt "FileMenu"
+msgid "Select files only"
+msgstr "只选文件"
+
+msgctxt "FileMenu"
+msgid "Select folders only"
+msgstr "只选文件夹"
+
+msgctxt "FileMenu"
+msgid "Open in other pane"
+msgstr "在另一栏打开"
+
+msgctxt "App"
+msgid "Name conflicts"
+msgstr "同名项目"
+
+msgctxt "App"
+msgid "New names shown above"
+msgstr "上方已列出建议的新名称"
+
+msgctxt "App"
+msgid "Skip conflicts"
+msgstr "跳过重名项"
+
+msgctxt "App"
+msgid "Keep both"
+msgstr "保留两份"
+
+msgctxt "Pane"
+msgid "Copy folder path"
+msgstr "复制当前目录路径"
+
+msgctxt "FileMenu"
+msgid "Copy path"
+msgstr "复制完整路径"
+
+msgctxt "App"
+msgid "USB + LAN · Safe to unplug"
+msgstr "USB + 局域网 · 可拔线"
+
+msgctxt "App"
+msgid "USB / LAN"
+msgstr "USB / 局域网"
+
+msgctxt "App"
+msgid "Copy MCP URL"
+msgstr "复制 MCP 地址"
+
+msgctxt "App"
+msgid "Running · follows verified connections"
+msgstr "运行中，跟随已核验的连接"
+
+msgctxt "App"
+msgid "Cannot start MCP. Check port 8744."
+msgstr "无法启动 MCP，请检查端口 8744"
+
+msgctxt "App"
+msgid "Last saved phone colors"
+msgstr "使用上次缓存的手机配色"
+
+msgctxt "App"
+msgid "ADB TCP is unencrypted. Only use a trusted LAN. Restore USB before leaving."
+msgstr "传统 ADB TCP 未加密，仅在可信局域网使用。离开前请恢复仅 USB，退出程序不会关闭手机监听。"
+
+msgctxt "App"
+msgid "Phone IPv4"
+msgstr "手机局域网 IPv4"
+
+msgctxt "App"
+msgid "Read IP"
+msgstr "读取 IP"
+
+msgctxt "App"
+msgid "I trust this LAN"
+msgstr "我信任当前局域网"
+
+msgctxt "App"
+msgid "Auto switch saved"
+msgstr "已记住自动切换"
+
+msgctxt "App"
+msgid "Enable auto switch"
+msgstr "启用自动切换"
+
+msgctxt "App"
+msgid "Enable once"
+msgstr "单次开启并连接"
+
+msgctxt "App"
+msgid "Connect"
+msgstr "直接连接"
+
+msgctxt "App"
+msgid "USB only"
+msgstr "恢复仅 USB"
+
+msgctxt "App"
+msgid "Forget auto switch"
+msgstr "取消自动切换"
+
+msgctxt "App"
+msgid "Checking connection…"
+msgstr "正在检查连接…"
+
+msgctxt "FileMenu"
+msgid "Drag to desktop…"
+msgstr "拖到电脑…"
+
+msgctxt "FileMenu"
+msgid "Drop from desktop…"
+msgstr "从电脑拖入…"
+
+msgctxt "App"
+msgid "Text"
+msgstr "文本"
+
+msgctxt "App"
+msgid "Highlight"
+msgstr "语法高亮"
+
+msgctxt "App"
+msgid "Read-only · page"
+msgstr "只读 · 页码"
+
+msgctxt "App"
+msgid "Previous"
+msgstr "上一页"
+
+msgctxt "App"
+msgid "Next"
+msgstr "下一页"
+
+msgctxt "App"
+msgid "Find"
+msgstr "查找"
+
+msgctxt "App"
+msgid "Replace with"
+msgstr "替换为"
+
+msgctxt "App"
+msgid "Find next"
+msgstr "查找下一个"
+
+msgctxt "App"
+msgid "Replace"
+msgstr "替换"
+
+msgctxt "App"
+msgid "Replace all"
+msgstr "全部替换"
+
+msgctxt "App"
+msgid "Previous image"
+msgstr "上一张"
+
+msgctxt "App"
+msgid "Next image"
+msgstr "下一张"
+
+msgctxt "App"
+msgid "Rotate clockwise"
+msgstr "顺时针旋转"
+
+msgctxt "App"
+msgid "Search or checksum failed. Check access."
+msgstr "搜索或校验失败，请检查访问权限。"
+
+msgctxt "App"
+msgid "Archive failed. Check bsdtar, permissions and name conflicts."
+msgstr "压缩或解压失败，请检查 bsdtar、权限和重名项。"
+
+msgctxt "App"
+msgid "Cannot open file. Check UTF-8 and size limits."
+msgstr "无法打开文件，请检查 UTF-8 编码和文件大小。"
+
+msgctxt "App"
+msgid "Create archive"
+msgstr "创建压缩包"
+
+msgctxt "App"
+msgid "Extract to folder"
+msgstr "解压到文件夹"
+
+msgctxt "App"
+msgid "Search subfolders"
+msgstr "搜索子目录"
+
+msgctxt "App"
+msgid "Search results"
+msgstr "搜索结果"
+
+msgctxt "App"
+msgid "File checksums"
+msgstr "文件校验值"
+
+msgctxt "App"
+msgid "Overwrite and merge?"
+msgstr "确认覆盖并合并？"
+
+msgctxt "App"
+msgid "Copy path"
+msgstr "复制路径"
+
+msgctxt "App"
+msgid "Locate"
+msgstr "定位"
+
+msgctxt "App"
+msgid "No results"
+msgstr "未找到匹配项"
+
+msgctxt "App"
+msgid "Results"
+msgstr "结果"
+
+msgctxt "App"
+msgid "Archive name · .zip, .tar, .tar.gz or .tgz"
+msgstr "压缩包名称 · .zip、.tar、.tar.gz 或 .tgz"
+
+msgctxt "App"
+msgid "New folder in this directory"
+msgstr "当前目录下的新文件夹名称"
+
+msgctxt "App"
+msgid "File name · * and ? supported · first 500 matches"
+msgstr "文件名支持 * 和 ?，最多显示 500 项"
+
+msgctxt "App"
+msgid "Others"
+msgstr "其他用户"
+
+msgctxt "App"
+msgid "Read"
+msgstr "读取"
+
+msgctxt "App"
+msgid "Write"
+msgstr "写入"
+
+msgctxt "App"
+msgid "Execute"
+msgstr "执行"
+
+msgctxt "App"
+msgid "Check the name, suffix and target folder."
+msgstr "请检查名称、扩展名和目标目录。"
+
+msgctxt "App"
+msgid "Matching files will be replaced, including inside merged folders. This cannot be undone."
+msgstr "将覆盖所有同名文件，包括合并目录中的同名文件。此操作无法撤销。"
+
+msgctxt "App"
+msgid "Overwrite files and merge folders…"
+msgstr "覆盖文件并合并目录…"
+
+msgctxt "App"
+msgid "Confirm overwrite"
+msgstr "确认覆盖"
+
+msgctxt "FileMenu"
+msgid "Search subfolders…"
+msgstr "搜索子目录…"
+
+msgctxt "FileMenu"
+msgid "Create archive…"
+msgstr "创建压缩包…"
+
+msgctxt "FileMenu"
+msgid "Extract to folder…"
+msgstr "解压到文件夹…"
+
+msgctxt "FileMenu"
+msgid "MD5 and SHA-256"
+msgstr "MD5 和 SHA-256 校验"

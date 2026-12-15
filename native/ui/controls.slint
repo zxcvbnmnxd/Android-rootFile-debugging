@@ -1,0 +1,161 @@
+export global Scheme {
+    in property <bool> dark;
+    out property <color> on-primary: dark ? background : #ffffff;
+    in property <int> theme;
+    in property <[color]> colors;
+    in property <bool> monet;
+    out property <[color]> swatches: [#6750a4, #235fa8, #006c50, #a03e68, #8c5800];
+    out property <color> background: monet && colors.length == 22 ? colors[0 + (dark ? 11 : 0)] : dark ? [#15131b, #10151d, #101815, #1e1318, #1b1610][theme]
+        : [#f5f2fa, #eef4fc, #ecf6f3, #fdf1f4, #fbf4e9][theme];
+    out property <color> surface: monet && colors.length == 22 ? colors[1 + (dark ? 11 : 0)] : dark ? [#201e26, #19222e, #192621, #2b1d22, #2b231a][theme]
+        : [#fffbff, #f9fcff, #f8fffc, #fff9fb, #fffbf5][theme];
+    out property <color> hover: monet && colors.length == 22 ? colors[2 + (dark ? 11 : 0)] : dark ? [#322f3c, #26384b, #263c33, #422b36, #423423][theme]
+        : [#f1ecf8, #e6effb, #e3f2eb, #f9e6ed, #f9ecd9][theme];
+    out property <color> ink: monet && colors.length == 22 ? colors[3 + (dark ? 11 : 0)] : dark ? [#e9e5ed, #e4ecf6, #e2f0ea, #f5e3eb, #f1e6d7][theme]
+        : [#211e27, #17212c, #14231e, #291b22, #251f16][theme];
+    out property <color> muted: monet && colors.length == 22 ? colors[4 + (dark ? 11 : 0)] : dark ? [#cec7d8, #bdccdf, #bcd2c7, #dcc1ce, #d8c9b1][theme]
+        : [#625d6e, #536274, #4c6258, #705966, #6b5e49][theme];
+    out property <color> line: monet && colors.length == 22 ? colors[5 + (dark ? 11 : 0)] : dark ? [#413c4b, #374455, #354a40, #503a46, #534532][theme]
+        : [#e7e1ed, #d9e4f2, #d6e7dd, #f0dce6, #eee1ca][theme];
+    out property <color> primary: monet && colors.length == 22 ? colors[6 + (dark ? 11 : 0)] : dark ? [#cfbcff, #a8caff, #84dcba, #ffb0d0, #fdc277][theme]
+        : swatches[theme];
+    out property <color> selected: monet && colors.length == 22 ? colors[7 + (dark ? 11 : 0)] : dark ? [#4f378b, #17477d, #00523c, #792a4e, #674000][theme]
+        : [#e9ddff, #d6e6ff, #b9f1db, #ffd9e8, #ffdfad][theme];
+    out property <color> on-selected: monet && colors.length == 22 ? colors[8 + (dark ? 11 : 0)] : dark ? [#f0e6ff, #e1ecff, #d0fae9, #ffe3ef, #ffeacc][theme]
+        : [#432d71, #00396e, #003929, #6e1641, #583400][theme];
+    out property <color> secondary: monet && colors.length == 22 ? colors[9 + (dark ? 11 : 0)] : dark ? [#b6c8f7, #bdc5ff, #9bd5e9, #e4b7ee, #ffb5a4][theme]
+        : [#465f93, #4956a1, #23647a, #7d4e8c, #9a4937][theme];
+    out property <color> secondary-bg: monet && colors.length == 22 ? colors[10 + (dark ? 11 : 0)] : dark ? [#30446b, #374080, #15475b, #5a356a, #702f22][theme]
+        : [#dce6ff, #e1e4ff, #c5eafa, #f6d8ff, #ffdbd1][theme];
+}
+
+export component IconAction inherits Rectangle {
+    in property <bool> enabled: true;
+    in property <bool> active;
+    in property <image> glyph;
+    in property <string> caption;
+    callback invoked();
+    width: 36px;
+    height: 36px;
+    border-radius: 18px;
+    opacity: enabled ? 1 : 0.4;
+    background: hit.pressed || active ? Scheme.selected : hit.has-hover ? Scheme.hover : transparent;
+    animate background { duration: 120ms; }
+    accessible-role: button;
+    accessible-label: caption;
+    accessible-action-default => { if root.enabled { root.invoked(); } }
+    Image {
+        width: 20px;
+        height: 20px;
+        x: 8px;
+        y: 8px;
+        source: root.glyph;
+        colorize: root.active ? Scheme.on-selected : Scheme.muted;
+    }
+    hit := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.invoked(); }
+    }
+}
+
+export component Destination inherits Rectangle {
+    in property <bool> active;
+    in property <string> caption;
+    in property <image> glyph;
+    callback invoked();
+    height: 64px;
+    accessible-role: button;
+    accessible-label: caption;
+    accessible-action-default => { root.invoked(); }
+    Rectangle {
+        x: (parent.width - self.width)/2;
+        y: 4px;
+        width: 60px;
+        height: 34px;
+        border-radius: 17px;
+        background: root.active || hit.pressed ? Scheme.selected : hit.has-hover ? Scheme.line : transparent;
+        animate background { duration: 160ms; }
+        Image {
+            x: 19px;
+            y: 6px;
+            width: 22px;
+            height: 22px;
+            source: root.glyph;
+            colorize: root.active ? Scheme.on-selected : Scheme.muted;
+        }
+    }
+    Text {
+        y: 42px;
+        height: 18px;
+        text: root.caption;
+        font-size: 12px;
+        font-weight: root.active ? 700 : 500;
+        color: root.active ? Scheme.ink : Scheme.muted;
+        horizontal-alignment: center;
+    }
+    hit := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.invoked(); }
+    }
+}
+
+export component Badge inherits Rectangle {
+    in property <image> glyph;
+    in property <bool> blue;
+    width: 40px;
+    height: 40px;
+    border-radius: 20px;
+    background: blue ? Scheme.secondary-bg : Scheme.selected;
+    Image {
+        x: 9px;
+        y: 9px;
+        width: 22px;
+        height: 22px;
+        source: root.glyph;
+        colorize: root.blue ? Scheme.secondary : Scheme.on-selected;
+    }
+}
+
+export component Title inherits Text {
+    font-size: 18px;
+    font-weight: 600;
+    color: Scheme.ink;
+    vertical-alignment: center;
+}
+
+export component Hint inherits Text {
+    font-size: 13px;
+    color: Scheme.muted;
+    vertical-alignment: center;
+}
+
+export component Sheet inherits Rectangle {
+    background: Scheme.surface;
+    border-radius: 24px;
+    border-width: 1px;
+    border-color: Scheme.line;
+}
+
+export component Transport inherits Rectangle {
+    in property <bool> network;
+    width: 86px;
+    height: 30px;
+    border-radius: 15px;
+    background: network ? Scheme.secondary-bg : Scheme.selected;
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 6px;
+        Image {
+            width: 16px;
+            source: root.network ? @image-url("icons/wifi.svg") : @image-url("icons/usb.svg");
+            colorize: root.network ? Scheme.secondary : Scheme.on-selected;
+        }
+        Hint {
+            text: root.network ? @tr("Network") : "USB";
+            color: root.network ? Scheme.secondary : Scheme.on-selected;
+            horizontal-alignment: center;
+        }
+    }
+}

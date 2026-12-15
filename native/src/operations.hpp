@@ -1,0 +1,293 @@
+#pragma once
+#include "adb.hpp"
+#include <algorithm>
+#include <filesystem>
+#include <future>
+#include <mutex>
+#include <set>
+#include <map>
+#include <sstream>
+#include <string_view>
+
+namespace files {
+enum Action { NewFile=1, NewFolder, Rename, Delete, Copy, Move, Edit, SelectAll, Clear, Save, Upload,
+              Discard, Run, Inspect, ReadMode, ChangeMode, Properties = 18, Download, DragOut,
+              UploadPrompt, InvertSelection, SelectFiles, SelectFolders, OpenOpposite,
+              MirrorDirectory, SelectExtension, Pack=30, Unpack, Checksum, Search, Results, Digest };
+
+inline bool valid_name(const std::string &s) {
+    return !s.empty() && s != "." && s != ".." && s.find('/') == s.npos &&
+           s.find('\0') == s.npos && s.size() <= 255;
+}
+
+inline std::string child(const std::string &dir, const std::string &name) {
+    if (dir.empty() || dir[0] != '/' || !valid_name(name)) throw std::runtime_error("invalid path");
+    return (dir == "/" ? "" : dir) + "/" + name;
+}
+
+struct Task {
+    int action;
+    std::string device, folder, destination;
+    std::vector<std::string> names;
+    std::string argument, original;
+    std::vector<std::string> details;
+    bool truncated = false;
+    std::string image_format;
+    std::map<std::string, std::string> renamed;
+    bool overwrite=false;
+    size_t offset=0;
+    bool has_more=false;
+    const std::string &target_name(const std::string &name) const {
+        auto it = renamed.find(name);
+        return it == renamed.end() ? name : it->second;
+    }
+};
+
+// Reserve original batch names first, so a generated name cannot displace another source.
+inline void plan_names(Task &task, const std::set<std::string> &existing,
+                       const std::set<std::string> &folders) {
+    auto used = existing;
+    used.insert(task.names.begin(), task.names.end());
+    task.renamed.clear();
+    for (const auto &name : task.names) {
+        if (!existing.contains(name)) continue;
+        auto dot = name.rfind('.');
+        if (folders.contains(name) || dot == 0 || dot == name.npos || dot + 1 == name.size()) dot = name.size();
+        for (size_t i = 1; ; ++i) {
+            auto suffix = " (" + std::to_string(i) + ")";
+            if (name.size() - dot + suffix.size() >= 255) dot = name.size();
+            auto n = std::min(dot, 255 - suffix.size() - (name.size() - dot));
+            while (n && n < name.size() && (name[n] & 0xc0) == 0x80) --n;
+            auto candidate = name.substr(0,n) + suffix + name.substr(dot);
+            if (used.insert(candidate).second) {
+                task.renamed.emplace(name, candidate);
+                break;
+            }
+        }
+    }
+}
+
+inline constexpr size_t limit = 4 * 1024 * 1024;
+inline constexpr size_t image_limit = 32 * 1024 * 1024;
+
+inline void validate_text(const std::string &result) {
+    // Do not pass invalid text bytes or embedded NULs to the UI.
+    for (size_t i = 0; i < result.size();) {
+        unsigned char c = result[i];
+        if (c < 128) { ++i; continue; }
+        size_t len = c < 194 || c > 244 ? 0 : c < 224 ? 2 : c < 240 ? 3 : 4;
+        bool valid = len && i + len <= result.size();
+        if (valid) {
+            unsigned char b = result[i+1];
+            valid = !((c == 224 && b < 160) || (c == 237 && b >= 160) ||
+                      (c == 240 && b < 144) || (c == 244 && b >= 144));
+            for (size_t j = 1; j < len; ++j) valid &= (result[i+j] & 192) == 128;
+        }
+        if (valid) i += len;
+        else throw std::runtime_error("invalid UTF-8");
+    }
+}
+
+inline std::string read(const std::string &id, const std::string &path, Task *preview = nullptr) {
+    if (preview) {
+        auto suffix = path.substr(path.find_last_of('.') + 1);
+        for (auto &c : suffix) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+        for (auto fmt : {"png","jpg","jpeg","bmp","gif","webp"}) if (suffix == fmt) preview->image_format = fmt;
+    }
+    bool image = preview && !preview->image_format.empty();
+    // exec-out keeps LF and CRLF intact on Windows but does not propagate the shell exit code.
+    auto cmd = "f=" + adb::quote(path) + R"(; [ -f "$f" ] && [ ! -L "$f" ] && )";
+    if (preview && preview->offset)
+        cmd+="tail -c +"+std::to_string(preview->offset+1)+" \"$f\" | ";
+    cmd+="head -c "+std::to_string((image ? image_limit : limit)+1);
+    if (!preview || !preview->offset) cmd+=" \"$f\"";
+    cmd+=R"( && printf '\000OK')";
+    auto data = adb::run({"-s", id, "exec-out", "su -c " + adb::quote(cmd)});
+    if (!data.ends_with(std::string_view("\0OK", 3))) throw std::runtime_error("read failed");
+    data.resize(data.size() - 3);
+    if (image) {
+        if (data.size() > image_limit) throw std::runtime_error("image too large");
+        return data;
+    }
+    if (preview) {
+        if (preview->offset && data.empty()) throw std::runtime_error("Page unavailable");
+        preview->has_more = data.size()>limit;
+        preview->truncated = preview->has_more || preview->offset!=0;
+    }
+    if (preview && preview->has_more) {
+        data.resize(limit);
+        // Discard only an incomplete trailing UTF-8 code point.
+        size_t pos = data.size()-1;
+        while (pos && (data[pos] & 192) == 128) --pos;
+        unsigned char c = data[pos];
+        size_t len = c < 128 ? 1 : c < 224 ? 2 : c < 240 ? 3 : 4;
+        if (pos+len > data.size()) data.resize(pos);
+    }
+    if (data.size() > limit || data.find('\0') != data.npos)
+        throw std::runtime_error("not a small text file");
+    validate_text(data);
+    return data;
+}
+
+inline void save(const Task &task, const std::string &path) {
+    if (task.argument.size() > limit || read(task.device, path) != task.original)
+        throw std::runtime_error("file changed or too large");
+    // Keep the original intact if writing fails or the transport ends early.
+    auto script = "f=" + adb::quote(path) + "\nexpected=" + std::to_string(task.argument.size()) +
+        "\ndir=" + adb::quote(task.folder) + R"sh(
+set -e
+[ -f "$f" ] && [ ! -L "$f" ] || exit 1
+tmp=$(mktemp "$dir/.dny.XXXXXXXX")
+trap 'rm -f "$tmp"' EXIT
+cp -p "$f" "$tmp"
+cat > "$tmp"
+[ "$(stat -c %s "$tmp")" = "$expected" ] || exit 1
+mv -f "$tmp" "$f")sh";
+    adb::run({"-s", task.device, "shell", "-T", "su -c " + adb::quote(script)}, &task.argument);
+}
+
+inline bool valid_mode(const std::string &mode) {
+    return (mode.size() == 3 || mode.size() == 4) && mode.find_first_not_of("01234567") == mode.npos;
+}
+
+inline std::vector<std::string> inspect(const std::string &id, const std::string &path, bool size) {
+    std::string cmd = "f=" + adb::quote(path) +
+        R"(; stat -c '%a|%A|%u|%g|%U|%G|%s|%y|%F|%i' "$f" || exit 1)";
+    if (size) cmd += R"(
+if [ -d "$f" ] && [ ! -L "$f" ]; then
+    timeout -k 1 5 du -skx "$f" 2>/dev/null | cut -f1
+fi)";
+    std::istringstream data(adb::root(id, cmd));
+    std::string line, field, blocks;
+    std::getline(data, line);
+    if (line.ends_with('\r')) line.pop_back();
+    std::istringstream row(line);
+    std::vector<std::string> fields;
+    while (std::getline(row, field, '|')) fields.push_back(field);
+    if (fields.size() != 10 || !valid_mode(fields[0]) || fields[1].empty())
+        throw std::runtime_error("stat failed");
+    auto bytes = fields[6] + " B";
+    if (fields[1][0] == 'd') bytes = data >> blocks ? blocks + " KiB" : "—";
+    return {fields[8], bytes, fields[0] + "   " + fields[1],
+            fields[4] + " (" + fields[2] + ")", fields[5] + " (" + fields[3] + ")",
+            fields[7].substr(0, 19), fields[9], fields[0]};
+}
+
+// Recursively merge real directories only. Never replace a directory with a file
+// or traverse a link. Commit each replacement via a sibling temporary file.
+inline void merge_entry(const Task &t,const std::string &src,const std::string &dst) {
+    auto vars="src="+adb::quote(src)+"\ndst="+adb::quote(dst)+"\n";
+    auto kind=adb::root(t.device,vars+R"sh(
+[ ! -L "$src" ] && [ ! -L "$dst" ] || exit 1
+a=$(realpath "$src") && parent=$(realpath "${dst%/*}/") || exit 1
+b="${parent%/}/${dst##*/}"
+[ "$a" != "$b" ] || exit 1
+if [ -e "$dst" ]; then
+    one=$(stat -c '%d:%i' "$src") && two=$(stat -c '%d:%i' "$dst") && [ "$one" != "$two" ] || exit 1
+fi
+if [ -d "$src" ]; then
+    case "$b/" in "$a/"*) exit 1;; esac
+    case "$a/" in "$b/"*) exit 1;; esac
+    [ -d "$dst" ] || mkdir "$dst" || exit 1
+    echo directory
+else
+    [ -f "$src" ] && { [ ! -e "$dst" ] || [ -f "$dst" ]; } || exit 1
+    tmp=$(mktemp "${dst%/*}/.dny-copy.XXXXXXXX") || exit 1
+    trap 'rm -f "$tmp"' EXIT
+    cp -p "$src" "$tmp" && mv -fT "$tmp" "$dst" || exit 1
+    echo file
+fi)sh");
+    if (kind.starts_with("directory")) {
+        std::istringstream input(adb::list(t.device,src));
+        for (std::string item; std::getline(input,item,'\0');) {
+            if (item.ends_with('/')) item.pop_back();
+            merge_entry(t,child(src,item),child(dst,item));
+        }
+        if (t.action==Move) adb::root(t.device,"rmdir "+adb::quote(src));
+    } else if (kind.starts_with("file")) {
+        if (t.action==Move) adb::root(t.device,"rm "+adb::quote(src));
+    } else throw std::runtime_error("Unexpected merge result");
+}
+
+inline void execute(const Task &t, const std::string &name,
+                    const std::function<void(const std::string &)> &staging = [](const auto &) {}) {
+    auto src = child(t.folder, name);
+    if ((t.action==Copy || t.action==Move) && t.overwrite && t.renamed.contains(name))
+        return merge_entry(t,src,child(t.destination,name));
+    auto q = adb::quote(src);
+    switch (t.action) {
+    case ChangeMode: {
+        if (!valid_mode(t.argument)) throw std::runtime_error("invalid mode");
+        auto actual = adb::root(t.device, "[ ! -L " + q + " ] && chmod " + t.argument + " " + q +
+                                           " && stat -c %a " + q);
+        if (std::stoi(actual, nullptr, 8) != std::stoi(t.argument, nullptr, 8))
+            throw std::runtime_error("mode not applied");
+        break;
+    }
+    case NewFile:
+        adb::root(t.device, "set -C; [ ! -L " + q + " ] && : > " + q);
+        break;
+    case NewFolder:
+        adb::root(t.device, "mkdir " + q);
+        break;
+    case Delete:
+        adb::root(t.device, "rm -r " + q);
+        break;
+    case Rename:
+    case Move: {
+        auto dest = child(t.destination, t.action == Rename ? t.argument : t.target_name(name));
+        adb::root(t.device, "src=" + q + "\ndst=" + adb::quote(dest) + R"(
+[ ! -e "$dst" ] && [ ! -L "$dst" ] || exit 1
+mv -nT "$src" "$dst" && [ ! -e "$src" ] && [ ! -L "$src" ])");
+        break;
+    }
+    case Copy: adb::copy(t.device, src, t.destination, t.target_name(name)); break;
+    case Save: save(t, src); break;
+    case Upload: adb::upload(t.device, t.argument, t.folder, name, staging); break;
+    default: throw std::runtime_error("unsupported operation");
+    }
+}
+
+// Skip polling for short operations. Progress for folders is measured by completed items.
+inline void transfer(const Task &task, const std::string &name, std::function<void(int)> report) {
+    if (task.action != Copy && task.action != Move && task.action != Upload)
+        return execute(task, name);
+    std::mutex mutex;
+    std::string stage;
+    auto worker = std::async(std::launch::async, [&] {
+        execute(task, name, [&](const std::string &path) {
+            std::lock_guard lock(mutex);
+            stage = path;
+        });
+    });
+    while (worker.wait_for(std::chrono::milliseconds(450)) != std::future_status::ready) {
+        try {
+            std::string src;
+            { std::lock_guard lock(mutex); src = stage; }
+            if (task.overwrite && task.renamed.contains(name)) continue;
+            auto dst = child(task.action == Upload ? task.folder : task.destination, task.target_name(name));
+            double total = 0, written = 0;
+            if (task.action == Upload) {
+                if (src.empty()) continue;
+                total = 2.0 * std::filesystem::file_size(std::filesystem::u8path(task.argument));
+                auto cmd = "stat -c %s " + adb::quote(src) + "; if [ -f " + adb::quote(dst) +
+                           " ]; then stat -c %s " + adb::quote(dst) + "; fi";
+                std::istringstream stats(adb::root(task.device, cmd));
+                double copied = 0;
+                stats >> written >> copied;
+                written += copied;
+            } else {
+                src = child(task.folder, name);
+                auto cmd = "[ -f " + adb::quote(src) + " ] && [ -f " + adb::quote(dst) +
+                           " ] && stat -c %s " + adb::quote(src) + " " + adb::quote(dst);
+                std::istringstream stats(adb::root(task.device, cmd));
+                stats >> total >> written;
+            }
+            if (total > 0) report(int(std::clamp(100 * written / total, 0.0, 99.0)));
+        } catch (const std::exception &) {
+            // A fast rename or cleanup may remove the sampled path before stat runs.
+        }
+    }
+    worker.get();
+}
+} // namespace files

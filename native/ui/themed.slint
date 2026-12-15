@@ -1,0 +1,224 @@
+import { Scheme, Hint, IconAction } from "controls.slint";
+import { ScrollView } from "std-widgets.slint";
+
+// Material controls share the same runtime color roles as the file panes.
+component Pressable inherits Rectangle {
+    in property <bool> enabled: true;
+    out property <bool> focused: keyboard.has-focus;
+    out property <bool> hovered: mouse.has-hover;
+    out property <bool> pressed: mouse.pressed;
+    callback clicked();
+    callback step(int);
+    accessible-role: button;
+    accessible-enabled: enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+    forward-focus: keyboard;
+    keyboard := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if event.text == Key.DownArrow || event.text == Key.UpArrow {
+                root.step(event.text == Key.DownArrow ? 1 : -1);
+                return accept;
+            }
+            if event.text == Key.Return || event.text == " " {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+    mouse := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { keyboard.focus(); root.clicked(); }
+    }
+}
+
+export component Button inherits Pressable {
+    in property <string> text;
+    in property <bool> secondary;
+    accessible-label: text;
+    min-width: max(48px, label.preferred-width + 34px);
+    height: 40px;
+    border-radius: 20px;
+    border-width: self.focused ? 2px : 0px;
+    border-color: Scheme.on-selected;
+    background: !self.enabled ? Scheme.line : secondary ? Scheme.selected : Scheme.primary;
+    Rectangle {
+        border-radius: 20px;
+        background: root.secondary ? Scheme.on-selected : Scheme.surface;
+        opacity: root.pressed ? 0.20 : root.hovered ? 0.10 : 0;
+        animate opacity { duration: 100ms; }
+    }
+    label := Text {
+        text: root.text;
+        font-size: 14px;
+        font-weight: 600;
+        color: !root.enabled ? Scheme.muted : root.secondary ? Scheme.on-selected : Scheme.on-primary;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+export component Switch inherits Pressable {
+    in-out property <bool> checked;
+    width: 52px;
+    height: 40px;
+    accessible-role: switch;
+    accessible-checked: checked;
+    clicked => { root.checked = !root.checked; }
+    Rectangle {
+        y: 4px;
+        height: 32px;
+        border-radius: 16px;
+        border-width: root.checked && !root.focused ? 0px : 2px;
+        border-color: root.focused ? Scheme.on-selected : Scheme.muted;
+        background: root.checked ? Scheme.primary : Scheme.line;
+        Rectangle {
+            width: root.pressed ? 28px : root.checked || root.hovered ? 24px : 16px;
+            height: self.width;
+            border-radius: self.width / 2;
+            x: (root.checked ? 36px : 16px) - self.width / 2;
+            y: 16px - self.height / 2;
+            background: root.checked ? Scheme.on-primary : Scheme.muted;
+            animate x, width { duration: 130ms; }
+        }
+    }
+}
+
+export component ComboBox inherits Pressable {
+    in property <[string]> model;
+    in-out property <int> current-index;
+    callback selected(string);
+    accessible-label: model[current-index];
+    background: self.hovered ? Scheme.hover : Scheme.surface;
+    border-radius: 12px;
+    border-color: self.focused ? Scheme.primary : Scheme.muted;
+    border-width: self.focused ? 2px : 1px;
+    clicked => { popup.show(); }
+    step(delta) => {
+        if root.model.length > 0 {
+            root.current-index = clamp(root.current-index + delta, 0, root.model.length - 1);
+            root.selected(root.model[root.current-index]);
+        }
+    }
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 12px;
+        Hint { text: root.model[root.current-index]; color: Scheme.ink; overflow: elide; horizontal-stretch: 1; }
+        Image { width: 18px; source: @image-url("icons/next.svg"); colorize: Scheme.primary; transform-rotation: 90deg; }
+    }
+    popup := PopupWindow {
+        y: root.height + 4px;
+        width: root.width;
+        height: min(264px, root.model.length * 42px + 12px);
+        Rectangle {
+            background: Scheme.surface;
+            border-radius: 12px; border-width: 1px; border-color: Scheme.line;
+            options := ScrollView {
+                x: 6px; y: 6px;
+                width: parent.width - 12px; height: parent.height - 12px;
+                content-width: self.visible-width;
+                content-height: root.model.length * 42px;
+                for option[i] in root.model : Pressable {
+                    y: i * 42px; width: options.visible-width;
+                    height: 42px; border-radius: 8px;
+                    background: self.hovered || self.focused ? Scheme.hover : root.current-index == i ? Scheme.selected : transparent;
+                    accessible-label: option;
+                    Hint { x: 10px; width: parent.width - 20px; text: option; color: Scheme.ink; overflow: elide; }
+                    clicked => {
+                        root.current-index = i;
+                        root.selected(option);
+                        popup.close();
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component LineEdit inherits Rectangle {
+    in-out property <string> text <=> field.text;
+    in property <string> placeholder-text;
+    callback accepted();
+    forward-focus: field;
+    height: 52px;
+    background: Scheme.surface;
+    border-radius: 12px;
+    border-color: field.has-focus ? Scheme.primary : Scheme.muted;
+    border-width: field.has-focus ? 2px : 1px;
+    if root.text == "" : Hint {
+        x: 14px; width: parent.width - 28px;
+        text: root.placeholder-text;
+    }
+    field := TextInput {
+        x: 14px; width: parent.width - (root.text == "" ? 28px : 64px);
+        height: parent.height;
+        font-size: 15px;
+        vertical-alignment: center; color: Scheme.ink;
+        selection-background-color: Scheme.primary;
+        selection-foreground-color: Scheme.on-primary;
+        accepted => { root.accepted(); }
+    }
+    if root.text != "" : IconAction {
+        x: parent.width - 44px; y: 8px;
+        glyph: @image-url("icons/close.svg");
+        caption: @tr("Clear");
+        invoked => { root.text = ""; field.focus(); }
+    }
+}
+
+export component TextEdit inherits Rectangle {
+    in-out property <string> text <=> field.text;
+    in property <bool> read-only;
+    in property <bool> code;
+    in property <string> numbers;
+    public function highlight(start:int,end:int) {
+        field.focus();
+        field.set-selection-offsets(start,end);
+    }
+    forward-focus: field;
+    background: Scheme.surface;
+    border-radius: 12px;
+    border-color: field.has-focus ? Scheme.primary : Scheme.line;
+    border-width: field.has-focus ? 2px : 1px;
+    vertical-stretch: 1;
+    scroll := ScrollView {
+        x: 12px; y: 10px;
+        width: parent.width - 24px; height: parent.height - 20px;
+        property <length> gutter: root.code ? 72px : 0px;
+        content-width: root.code ? max(self.visible-width, field.preferred-width + self.gutter + 16px) : self.visible-width;
+        content-height: max(self.visible-height, field.preferred-height);
+        if root.code : Text {
+            text: root.numbers; color: Scheme.muted; font-size: 15px;
+            width: 60px; y: 0px; height: parent.content-height;
+            horizontal-alignment: right;
+        }
+        field := TextInput {
+            font-size: 15px;
+            single-line: false; wrap: root.code ? TextWrap.no-wrap : TextWrap.char-wrap;
+            x: scroll.gutter; width: scroll.content-width - scroll.gutter; height: scroll.content-height;
+            read-only: root.read-only; color: Scheme.ink;
+            selection-background-color: Scheme.primary;
+            selection-foreground-color: Scheme.on-primary;
+            cursor-position-changed(pos) => {
+                if pos.x + scroll.content-x < 0px { scroll.content-x = -pos.x; }
+                if pos.x + scroll.gutter + scroll.content-x + 10px > scroll.visible-width {
+                    scroll.content-x = min(0px,scroll.visible-width - pos.x - scroll.gutter - 10px);
+                }
+                if pos.y + scroll.content-y < 0px { scroll.content-y = -pos.y; }
+                if pos.y + scroll.content-y + 22px > scroll.visible-height {
+                    scroll.content-y = min(0px, scroll.visible-height - pos.y - 22px);
+                }
+            }
+        }
+    }
+}
+
+export component Spinner inherits Rectangle {
+    Image {
+        source: @image-url("icons/refresh.svg");
+        colorize: Scheme.primary;
+        transform-rotation: mod(animation-tick(), 950ms) / 950ms * 360deg;
+    }
+}
