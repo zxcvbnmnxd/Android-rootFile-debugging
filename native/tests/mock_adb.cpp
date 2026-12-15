@@ -37,6 +37,7 @@ int main(int argc, char **argv) {
     if (argc==6 && argv[2]=="ci-phone"sv && argv[3]=="push"sv && argv[5]=="/data/local/tmp/dny.12345678/item"sv) return 0;
     if (argc==6 && argv[2]=="ci-phone"sv && argv[4]=="-T"sv) {
         std::string_view cmd(argv[5]);
+        if (cmd.find("/fixture-source/first.test")!=cmd.npos && cmd.find("cp -RnP")!=cmd.npos) return 0;
         if (cmd.starts_with("mktemp -d ")) { std::cout<<"/data/local/tmp/dny.12345678\n"; return 0; }
         if (cmd.starts_with("rm -rf ") || cmd.find("mkdir -p ")!=cmd.npos) return 0;
         if (cmd.find("mv -fT")!=cmd.npos && cmd.find("/sdcard/sub")!=cmd.npos) {
@@ -67,9 +68,10 @@ int main(int argc, char **argv) {
         if (command.find("cd ") == command.npos) return 1;
         if (command.find("/scroll-demo") != command.npos) {
             for (int i=0; i<60; ++i) std::cout << "row-" << i << ".txt" << '\0';
-        } else if (command.find("/sdcard") != command.npos && command.find("DNY3")!=command.npos)
-            std::cout << "\0DNY3\0Download/\0" "4096|2026-01-02 03:04:00|drwxr-xr-x\0Music/\0"
-                         "4096|2026-01-02 03:05:00|drwxr-xr-x\0notes.txt\0" "5|2026-01-02 03:06:00|-rw-r--r--\0"sv;
+        } else if (command.find("/sdcard") != command.npos && command.find("DNY4")!=command.npos)
+            std::cout << "DNY4\0././Download\0././Music\0./notes.txt\0\0"
+                         "4096|2026-01-02 03:04:00|drwxr-xr-x\n4096|2026-01-02 03:05:00|drwxr-xr-x\n"
+                         "5|2026-01-02 03:06:00|-rw-r--r--\0"sv;
         else if (command.find("/sdcard") != command.npos) std::cout<<"Download/\0Music/\0notes.txt\0"sv;
         else if (command.find("/data") != command.npos)
             std::cout << "app/\0local/\0media/\0system/\0user/\0"sv;

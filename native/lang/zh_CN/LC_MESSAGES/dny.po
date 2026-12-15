@@ -157,8 +157,8 @@ msgid "Dark theme"
 msgstr "深色主题"
 
 msgctxt "App"
-msgid "Preview"
-msgstr "预览版"
+msgid "Beta"
+msgstr "测试版"
 
 msgctxt "App"
 msgid "No recent folders"
@@ -867,3 +867,83 @@ msgstr "解压到文件夹…"
 msgctxt "FileMenu"
 msgid "MD5 and SHA-256"
 msgstr "MD5 和 SHA-256 校验"
+
+msgctxt "App"
+msgid "Source and destination are the same folder."
+msgstr "源目录和目标目录相同。"
+
+msgctxt "App"
+msgid "Stopped after current item"
+msgstr "已停止，已完成"
+
+msgctxt "App"
+msgid "Stop after current item"
+msgstr "完成当前项后停止"
+
+msgctxt "App"
+msgid "Stopping after current item…"
+msgstr "正在等待当前项完成…"
+
+msgctxt "Pane"
+msgid "Size"
+msgstr "大小"
+
+msgctxt "Pane"
+msgid "Modified"
+msgstr "修改时间"
+
+msgctxt "Pane"
+msgid "Move here"
+msgstr "移动到此处"
+
+msgctxt "Pane"
+msgid "Paste"
+msgstr "粘贴"
+
+msgctxt "FileMenu"
+msgid "Retry remaining transfers…"
+msgstr "重试未完成的传输…"
+
+msgctxt "FileMenu"
+msgid "Copy"
+msgstr "复制"
+
+msgctxt "FileMenu"
+msgid "Cut"
+msgstr "剪切"
+
+msgctxt "FileMenu"
+msgid "Paste"
+msgstr "粘贴"
+
+msgctxt "FileMenu"
+msgid "Clear clipboard"
+msgstr "清空文件剪贴板"
+
+msgctxt "FileMenu"
+msgid "Hide dotfiles"
+msgstr "隐藏点开头的文件"
+
+msgctxt "FileMenu"
+msgid "Show dotfiles"
+msgstr "显示点开头的文件"
+
+msgctxt "App"
+msgid "Fit"
+msgstr "适应窗口"
+
+msgctxt "App"
+msgid "Search cancelled"
+msgstr "搜索已取消"
+
+msgctxt "App"
+msgid "Cancel search"
+msgstr "取消搜索"
+
+msgctxt "App"
+msgid "Search file contents"
+msgstr "搜索文件内容"
+
+msgctxt "App"
+msgid "Exact text · files up to 4 MiB · first 500 matches"
+msgstr "精确文本 · 单个文件不超过 4 MiB · 最多显示 500 项"

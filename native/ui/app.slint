@@ -9,7 +9,7 @@ export struct Token { value: string, style: int }
 export struct Bookmark { path: string, category: string, note: string }
 
 export component App inherits Window {
-    title: "Dny Manager 3.0";
+    title: "Dny Manager 3.0 · " + @tr("Beta");
     icon: @image-url("../../img/dfy.jpg");
     preferred-width: 1100px;
     preferred-height: 730px;
@@ -60,7 +60,7 @@ export component App inherits Window {
     changed photo => { root.turns = 0; root.reset-photo(); }
     function zoom-at(scale: float, x: length, y: length) {
         // x and y are relative to the viewport centre, independent of image rotation.
-        let next = clamp(scale, 0.1, 16);
+        let next = clamp(scale, min(0.1, root.zoom), max(16, root.zoom));
         let ratio = next / root.zoom;
         root.pan-x = x + (root.pan-x - x) * ratio;
         root.pan-y = y + (root.pan-y - y) * ratio;
@@ -170,6 +170,14 @@ export component App inherits Window {
     private property <bool> tool-input: root.operation == 30 || root.operation == 31 || root.operation == 33;
     in property <int> status;
     in property <bool> transferring;
+    in property <bool> batch-transfer;
+    in-out property <bool> search-contents;
+    in property <bool> searching;
+    callback cancel-search();
+    in property <bool> stopping;
+    in property <bool> can-retry;
+    in property <string> rate;
+    callback stop-batch();
     out property <string> dragging;
     private property <length> dx;
     private property <length> dy;
@@ -229,7 +237,10 @@ export component App inherits Window {
     callback open-bookmark(int, bool);
     callback remove-bookmark(int);
     callback filter(string);
-    callback sort(bool, bool);
+    callback sort(bool, bool, int);
+    in property <int> clipboard-count;
+    in property <bool> cutting;
+    in property <bool> show-hidden: true;
     changed query => { root.filter(root.query); }
 
     VerticalLayout {
@@ -381,7 +392,11 @@ export component App inherits Window {
                         menu(x, y, file) => { root.open-menu(true, x, y, file); }
                         edit => { root.command(true, 7); }
                         toggle-bookmark => { root.mark(true); }
-                        sort => { root.sort(true, self.reverse); }
+                        sort => { root.sort(true, self.reverse, self.sort-key); }
+                        shortcut(action) => { root.command(true,action); }
+                        shortcuts-enabled: root.page == 0 && root.pending == "" && !root.viewing && !root.editing && !root.menu-open;
+                        clipboard-count: root.clipboard-count;
+                        cutting: root.cutting;
                     }
                     second := Pane {
                         if root.transfer-panel : DropArea {
@@ -408,7 +423,11 @@ export component App inherits Window {
                         menu(x, y, file) => { root.open-menu(false, x, y, file); }
                         edit => { root.command(false, 7); }
                         toggle-bookmark => { root.mark(false); }
-                        sort => { root.sort(false, self.reverse); }
+                        sort => { root.sort(false, self.reverse, self.sort-key); }
+                        shortcut(action) => { root.command(false,action); }
+                        shortcuts-enabled: root.page == 0 && root.pending == "" && !root.viewing && !root.editing && !root.menu-open;
+                        clipboard-count: root.clipboard-count;
+                        cutting: root.cutting;
                     }
                 }
                 if root.page != 0 : Sheet {
@@ -628,7 +647,7 @@ export component App inherits Window {
                             height: 56px;
                             spacing: 16px;
                             Image { source: @image-url("../../img/dfy.jpg"); width: 56px; }
-                            Title { text: "Dny Manager 3.0  ·  " + @tr("Preview"); horizontal-stretch: 1; }
+                            Title { text: "Dny Manager 3.0  ·  " + @tr("Beta"); horizontal-stretch: 1; }
                         }
                         if root.page == 4 : Hint { text: "C++20   /   Slint   /   Material Design 3"; }
                         if root.page == 3 || root.page == 4 : Rectangle { vertical-stretch: 1; }
@@ -715,6 +734,9 @@ export component App inherits Window {
             pointer-event(e) => { if e.kind == PointerEventKind.down { root.menu-open = false; } }
         }
         FileMenu {
+            has-clipboard: root.clipboard-count > 0;
+            can-retry: root.can-retry;
+            show-hidden: root.show-hidden;
             max-menu-height: parent.height - 16px;
             transfer-panel: root.transfer-panel;
             x: min(root.menu-x, parent.width - self.width - 8px);
@@ -793,17 +815,29 @@ export component App inherits Window {
             HorizontalLayout {
                 height: 42px; spacing: 8px;
                 Title { text: root.editor-path; horizontal-stretch: 1; overflow: elide; }
+                Hint { text: root.photo.width + " × " + root.photo.height; }
                 IconAction { glyph: @image-url("icons/back.svg"); caption: @tr("Previous image"); enabled: root.gallery; invoked => { root.step-photo(-1); } }
                 IconAction { glyph: @image-url("icons/next.svg"); caption: @tr("Next image"); enabled: root.gallery; invoked => { root.step-photo(1); } }
                 IconAction { glyph: @image-url("icons/rotate.svg"); caption: @tr("Rotate clockwise"); invoked => { root.turns = mod(root.turns + 1,4); root.reset-photo(); } }
+                Button {
+                    text: "1:1"; secondary: true;
+                    clicked => {
+                        root.reset-photo();
+                        root.zoom = viewport.native-scale;
+                    }
+                }
                 Button { text: "−"; clicked => { root.zoom-at(root.zoom / 1.25,0px,0px); } }
-                Button { text: round(root.zoom * 100) + "%"; clicked => { root.reset-photo(); } }
+                Button { text: @tr("Fit"); clicked => { root.reset-photo(); } }
                 Button { text: "+"; clicked => { root.zoom-at(root.zoom * 1.25,0px,0px); } }
                 Button { secondary: true; text: @tr("Close"); clicked => { root.close-image(); } }
             }
-            Rectangle {
+            viewport := Rectangle {
                 clip: true;
                 vertical-stretch: 1;
+                property <length> pixel: 1phx;
+                property <float> native-scale: max(0.0001,
+                    (mod(root.turns,2)==0 ? root.photo.width : root.photo.height) * self.pixel / max(1px,self.width),
+                    (mod(root.turns,2)==0 ? root.photo.height : root.photo.width) * self.pixel / max(1px,self.height));
                 Image {
                     source: root.photo;
                     width: (mod(root.turns,2) == 0 ? parent.width : parent.height) * root.zoom;
@@ -812,6 +846,16 @@ export component App inherits Window {
                     y: (parent.height - self.height)/2 + root.pan-y;
                     transform-rotation: root.turns * 90deg;
                     image-fit: contain;
+                }
+                Rectangle {
+                    x: 12px; y: parent.height - 42px;
+                    width: 88px; height: 30px;
+                    background: Scheme.surface; border-radius: 15px;
+                    Hint {
+                        x: 0px; width: parent.width;
+                        horizontal-alignment: center;
+                        text: round(root.zoom / viewport.native-scale * 100) + "%";
+                    }
                 }
                 TouchArea {
                     property <length> px;
@@ -845,6 +889,9 @@ export component App inherits Window {
             color: Scheme.surface;
             horizontal-alignment: center;
             text: root.status == 17 ? root.toast : root.status == 2 ? @tr("Completed") :
+                  root.status == 23 ? @tr("Search cancelled") :
+                  root.status == 21 ? @tr("Source and destination are the same folder.") :
+                  root.status == 22 ? @tr("Stopped after current item") + "   " + root.completed + "/" + root.total :
                   root.status == 19 ? @tr("Search or checksum failed. Check access.") :
                   root.status == 20 ? @tr("Archive failed. Check bsdtar, permissions and name conflicts.") :
                   root.status == 3 ? @tr("Stopped. Check permissions and duplicate names.") + "  " + root.completed + "/" + root.total :
@@ -866,7 +913,7 @@ export component App inherits Window {
         background: #0004;
         TouchArea {}
         Sheet {
-            width: 440px; height: 144px;
+            width: 460px; height: root.batch-transfer || root.searching ? 196px : 144px;
             VerticalLayout {
                 padding: 24px; spacing: 12px;
                 HorizontalLayout {
@@ -876,6 +923,7 @@ export component App inherits Window {
                 }
                 HorizontalLayout {
                     Hint { text: root.current; overflow: elide; horizontal-stretch: 1; }
+                    if root.rate != "" : Hint { text: root.rate; }
                     if root.percent >= 0 : Hint { text: root.percent + "%"; }
                 }
                 Rectangle {
@@ -884,6 +932,17 @@ export component App inherits Window {
                         width: parent.width * (root.completed + max(0, root.percent) / 100) / max(1, root.total);
                         background: Scheme.primary; border-radius: 3px;
                     }
+                }
+                if root.searching : Button {
+                    secondary: true; text: @tr("Cancel search");
+                    enabled: !root.stopping;
+                    clicked => { root.cancel-search(); }
+                }
+                if root.batch-transfer : Button {
+                    text: root.stopping ? @tr("Stopping after current item…") : @tr("Stop after current item");
+                    enabled: !root.stopping && root.completed+1 < root.total;
+                    secondary: true;
+                    clicked => { root.stop-batch(); }
                 }
             }
         }
@@ -895,7 +954,7 @@ export component App inherits Window {
             width: 550px;
             height: min(root.height - 32px, root.operation == 18 ? 440px :
                 root.operation == 16 ? 444px : root.operation == 34 ? 520px : root.operation == 35 ? 358px :
-                root.conflict-dialog || root.tool-input ? 370px :
+                root.operation == 33 ? 418px : root.conflict-dialog || root.tool-input ? 370px :
                 root.operation == 13 ? 302px : root.operation <= 3 ? (root.status == 6 ? 276px : 244px) : 310px);
             VerticalLayout {
                 padding: 24px; spacing: 14px;
@@ -933,8 +992,15 @@ export component App inherits Window {
                 }
                 if root.tool-input : VerticalLayout {
                     spacing: 8px;
+                    if root.operation == 33 : HorizontalLayout {
+                        height: 38px;
+                        Hint { text: @tr("Search file contents"); horizontal-stretch: 1; }
+                        Switch { checked <=> root.search-contents; }
+                    }
                     Hint { text: root.operation == 30 ? @tr("Archive name · .zip, .tar, .tar.gz or .tgz") :
-                        root.operation == 31 ? @tr("New folder in this directory") : @tr("File name · * and ? supported · first 500 matches"); }
+                        root.operation == 31 ? @tr("New folder in this directory") :
+                        root.search-contents ? @tr("Exact text · files up to 4 MiB · first 500 matches") :
+                        @tr("File name · * and ? supported · first 500 matches"); }
                     LineEdit { text <=> root.filename; accepted => { root.confirm(true); } }
                 }
                 if root.operation == 21 : VerticalLayout {

@@ -40,7 +40,9 @@ inline fs::path local_child(const fs::path &parent, const std::string &name) {
 }
 
 // Stream binary output into a private staging directory. Never follow Android symlinks.
-inline void fetch(const std::string &id, const std::string &src, const fs::path &dest) {
+using DownloadProgress=std::function<void(int,double,double)>;
+inline void fetch(const std::string &id, const std::string &src, const fs::path &dest,
+                  const DownloadProgress &report={}) {
     auto q = adb::quote(src);
     auto kind = adb::root(id, "f=" + q + R"(; [ ! -L "$f" ] || exit 1
 if [ -d "$f" ]; then echo dir; elif [ -f "$f" ]; then stat -c %s "$f"; else exit 1; fi)");
@@ -58,7 +60,18 @@ if [ -d "$f" ]; then echo dir; elif [ -f "$f" ]; then stat -c %s "$f"; else exit
     auto size = std::stoull(kind);
     std::ofstream output(dest,std::ios::binary);
     output.exceptions(std::ios::badbit | std::ios::failbit);
-    adb::run({"-s",id,"exec-out","su -c " + adb::quote("cat " + q + " && printf '\\000OK'")}, nullptr, &output);
+    auto started=std::chrono::steady_clock::now(),last=started;
+    uint64_t received=0;
+    auto progress=[&](size_t chunk) {
+        if (!report || !size) return;
+        received+=chunk;
+        auto now=std::chrono::steady_clock::now();
+        if (now-last<std::chrono::milliseconds(300) || received>=size) return;
+        last=now;
+        double speed=received/std::chrono::duration<double>(now-started).count();
+        report(int(100.0*received/size),speed,(size-received)/speed);
+    };
+    adb::run({"-s",id,"exec-out","su -c " + adb::quote("cat " + q + " && printf '\\000OK'")}, nullptr, &output,0,progress);
     output.close();
     std::ifstream in(dest,std::ios::binary);
     char marker[3]{};
@@ -70,14 +83,14 @@ if [ -d "$f" ]; then echo dir; elif [ -f "$f" ]; then stat -c %s "$f"; else exit
     fs::resize_file(dest,size);
 }
 
-inline void download(const Task &task, const std::string &name) {
+inline void download(const Task &task, const std::string &name,const DownloadProgress &report={}) {
     auto folder = fs::u8path(task.destination);
     auto target = local_child(folder,name);
     auto src = child(task.folder,name);
     if (task.action == DragOut) return fetch(task.device,src,target);
     auto stage = temporary_folder(folder);
     try {
-        fetch(task.device,src,stage/"payload");
+        fetch(task.device,src,stage/"payload",report);
         fs::copy(stage/"payload",target,fs::copy_options::recursive);
     } catch (...) {
         std::error_code ec;

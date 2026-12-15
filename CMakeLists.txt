@@ -120,7 +120,7 @@ elseif(UNIX)
     set_target_properties(dny PROPERTIES INSTALL_RPATH "$ORIGIN")
 endif()
 install(TARGETS dny RUNTIME DESTINATION .)
-install(FILES LICENSE native/README.md native/THIRD_PARTY.txt DESTINATION .)
+install(FILES LICENSE native/README.md native/MIGRATION.md native/THIRD_PARTY.txt DESTINATION .)
 
 add_executable(dny_device_test EXCLUDE_FROM_ALL native/tests/device_ops.cpp)
 target_include_directories(dny_device_test PRIVATE native/src)

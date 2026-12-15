@@ -3,6 +3,12 @@
 #include <iostream>
 
 int main() try {
+    std::atomic_bool stop=false, cancelled=false;
+    adb::Deadline deadline(5,[&] { cancelled=true; },&stop);
+    stop=true;
+    for (int i=0;i<100 && !cancelled;++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    deadline.finish();
+    if (!cancelled) return 1;
     int kind=0;
     for (auto suffix:{"JpG","mp4","flac","ZIP","apk","sh","cpp","json","sqlite","pdf",
                       "txt","so","ttf","xlsx","pem"}) {

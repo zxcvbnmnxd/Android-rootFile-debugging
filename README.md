@@ -1,4 +1,12 @@
-# Dny 管理器 2.0
+# Dny 管理器 3.0 测试版
+
+本分支提供 C++20 + Slint 桌面测试版，支持 Windows x64、Linux x64 和 macOS Apple Silicon。使用预编译包时无需安装 Python。首次升级请保留 2.0，并在连接手机前准备好旧书签。
+
+**[从 2.0 迁移到 3.0](native/MIGRATION.md)** · [测试版使用与构建说明](native/README.md) · [下载测试构建](https://github.com/zxcvbnmnxd/Android-rootFile-debugging/actions/workflows/native.yml?query=branch%3Adev%2Fv3-cpp)
+
+## 2.0 旧版使用说明
+
+以下内容适用于仓库根目录中的 Python / QML 版本。
 
 Dny 管理器是一款支持 USB 和局域网连接的桌面端 Android 双栏文件管理器。它通过 ADB 和设备上的 `su` 访问文件系统，适合在电脑上浏览已 Root 手机的目录、修改配置文件和传输文件。界面使用 PySide6 和 QML 编写，也可以通过 MCP 客户端操作设备。
 

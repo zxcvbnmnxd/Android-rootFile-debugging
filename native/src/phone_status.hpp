@@ -13,8 +13,8 @@ struct Palette {
 };
 
 inline std::string memory(const std::string &id) {
-    std::istringstream input(adb::run({"-s", id, "shell", "cat /proc/meminfo"}));
-    double total = 0, free = 0;
+    std::istringstream input(adb::run({"-s", id, "shell", "cat /proc/meminfo; df -k /data 2>/dev/null || true"}));
+    double total = 0, free = 0, capacity=0, available=0;
     std::string line;
     while (std::getline(input, line)) {
         std::istringstream row(line);
@@ -22,11 +22,18 @@ inline std::string memory(const std::string &id) {
         row >> key;
         if (key == "MemTotal:") row >> total;
         if (key == "MemAvailable:") row >> free;
+        if (key.starts_with('/')) {
+            double used;
+            row>>capacity>>used>>available;
+        }
     }
     if (total <= 0 || free > total || !free) return {};
     std::ostringstream out;
     out << std::fixed << std::setprecision(1) << (total-free)/1048576 << " / "
         << total/1048576 << " GiB   " << int(100*(total-free)/total) << "%";
+    if (capacity>0 && available>=0 && available<=capacity)
+        out<<"    ·    /data   "<<(capacity-available)/1048576<<" / "<<capacity/1048576
+           <<" GiB   "<<int(100*(capacity-available)/capacity)<<"%";
     return out.str();
 }
 

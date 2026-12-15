@@ -47,22 +47,19 @@ std::string normalize(std::string path) {
 
 Rows parse_listing(const std::string &output) {
     Rows rows;
+    rows.reserve(std::count(output.begin(),output.end(),'\0'));
     std::istringstream entries(output);
-    const bool detailed=output.starts_with(std::string_view("\0DNY3\0",6));
-    if (detailed) entries.seekg(6);
-    std::string line;
-    while (std::getline(entries, line, '\0')) {
-        std::string meta, details;
-        if (detailed && !std::getline(entries,meta,'\0')) break;
-        bool folder = line.ends_with('/');
-        if (folder) line.pop_back();
-        if (line.empty() || line == "." || line == ".." || line.find('/') != std::string::npos) continue;
+    auto append=[&](std::string line,bool folder,const std::string &meta) {
+        std::string details,byte_key,modified;
+        if (line.empty() || line == "." || line == ".." || line.find('/') != std::string::npos) return;
         auto a=meta.find('|'), b=meta.rfind('|');
         if (a!=meta.npos && b>a+16 && meta.size()>=b+11) {
+            modified=meta.substr(a+1,b-a-1);
             std::ostringstream display;
             uint64_t bytes=0;
             if (!folder && (std::istringstream(meta.substr(0,a))>>bytes)) {
                 constexpr const char *units[]={"B","KiB","MiB","GiB","TiB"};
+                byte_key=std::to_string(bytes);
                 double size=double(bytes);
                 int unit=0;
                 while (size>=1024 && unit<4) { ++unit; size/=1024; }
@@ -73,12 +70,37 @@ Rows parse_listing(const std::string &output) {
         }
         const int kind=folder?0:files::kind(line);
         std::string extension;
-        if (kind) {
+        const auto dot=line.rfind('.');
+        if (!folder && dot!=line.npos && dot>0 && line.size()-dot<=12) {
             extension=line.substr(line.rfind('.')+1);
             for (auto &c:extension) c=char(std::toupper(static_cast<unsigned char>(c)));
         }
         rows.push_back(Entry{.name=slint::SharedString(line), .folder=folder,
-                             .extension=slint::SharedString(extension), .kind=kind, .details=slint::SharedString(details)});
+                             .extension=slint::SharedString(extension), .kind=kind, .details=slint::SharedString(details),
+                             .bytes=slint::SharedString(byte_key), .modified=slint::SharedString(modified)});
+    };
+    std::string line;
+    const bool detailed=output.starts_with(std::string_view("DNY4\0./",7));
+    while (std::getline(entries,line,'\0')) {
+        if (!detailed) {
+            bool folder=line.ends_with('/');
+            if (folder) line.pop_back();
+            append(std::move(line),folder,{});
+            continue;
+        }
+        if (line!="DNY4") throw std::runtime_error("Invalid batch");
+        std::vector<std::string> names;
+        while (std::getline(entries,line,'\0') && !line.empty()) names.push_back(std::move(line));
+        if (names.empty() || !std::getline(entries,line,'\0')) throw std::runtime_error("Incomplete listing");
+        std::istringstream attrs(line);
+        bool valid=!line.empty() && size_t(std::count(line.begin(),line.end(),'\n'))+1==names.size();
+        for (const auto &name:names) {
+            std::string meta;
+            if (valid) std::getline(attrs,meta);
+            if (!name.starts_with("./")) throw std::runtime_error("Invalid entry");
+            bool folder=name.starts_with("././");
+            append(name.substr(folder?4:2),folder,meta);
+        }
     }
     std::sort(rows.begin(), rows.end(), [](const Entry &a, const Entry &b) {
         if (a.folder != b.folder) return a.folder;
@@ -97,6 +119,7 @@ struct PaneState {
     int cursor = -1;
     std::vector<bool> marks;
     int anchor = -1;
+    int sort_key=0;
     bool reverse = false;
     bool busy = false;
     std::future<void> worker;
@@ -199,8 +222,11 @@ int main(int argc, char **argv) {
         auto legacy=nlohmann::json::parse(R"({"bookmarks":[{"path":"/keep","note":"old"},{"path":"/a/","group":"组","note":"备注"}]})");
         if (!import_bookmarks(legacy,"dev",test) || !import_bookmarks(legacy["bookmarks"],"dev",test) ||
             test.size()!=2 || test[0].note!="new" || test[1].category!="组" || test[1].note!="备注") return 1;
-        auto meta=parse_listing("\0DNY3\0a\nb\0" "2048|2026-01-02 03:04:00.000 +0800|-rw-r--r--\0"s);
+        auto meta=parse_listing("DNY4\0./a\nb\0\0" "2048|2026-01-02 03:04:00.000 +0800|-rw-r--r--\0"s);
         if (meta.size()!=1 || std::string_view(meta.front().details)!="2.0 KiB  ·  2026-01-02 03:04  ·  -rw-r--r--") return 1;
+        auto blocks=parse_listing("DNY4\0././dir\0./x\0\0\0DNY4\0./y\0\0" "5|2026-01-02 03:04:00|-rw-r--r--\0"s);
+        if (blocks.size()!=3 || !blocks[0].folder || !std::string_view(blocks[1].details).empty() ||
+            !std::string_view(blocks[2].details).starts_with("5 B")) return 1;
         auto rows = parse_listing("中文目录/\0notes.txt\0Music/\0"s);
         if (rows.size() != 3 || !rows[0].folder || !rows[1].folder || rows[2].folder) return 2;
         files::Task batch{files::Copy,"ci-phone","/sdcard","/data",
@@ -362,17 +388,34 @@ int main(int argc, char **argv) {
         update_selection(first);
     };
     ui->on_pick(pick);
+    files::Task clipboard{},remaining{};
+    std::set<std::string> clipboard_folders;
+    auto clear_clipboard=[&] {
+        clipboard={};
+        clipboard_folders.clear();
+        ui->set_clipboard_count(0);
+        ui->set_cutting(false);
+    };
     auto present = [&](bool first) {
         auto &pane = first ? left : right;
         auto &rows = pane.visible;
         rows.clear();
         for (const auto &row : pane.rows)
-            if (query.empty() || folded(std::string(row.name)).find(query) != std::string::npos)
+            if ((ui->get_show_hidden() || !std::string_view(row.name).starts_with('.')) &&
+                (query.empty() || folded(std::string(row.name)).find(query) != std::string::npos))
                 rows.push_back(row);
-        if (pane.reverse) {
-            auto files = std::find_if_not(rows.begin(), rows.end(), [](auto &row) { return row.folder; });
-            std::reverse(rows.begin(), files);
-            std::reverse(files, rows.end());
+        if (pane.sort_key || pane.reverse) {
+            std::sort(rows.begin(),rows.end(),[&](const Entry &a,const Entry &b) {
+                if (a.folder!=b.folder) return a.folder;
+                int cmp=0;
+                if (pane.sort_key==1) {
+                    auto x=std::string_view(a.bytes),y=std::string_view(b.bytes);
+                    cmp=x.size()==y.size()?x.compare(y):(x.size()<y.size()?-1:1);
+                } else if (pane.sort_key==2) cmp=std::string_view(a.modified).compare(std::string_view(b.modified));
+                else if (pane.sort_key==3) cmp=std::string_view(a.extension).compare(std::string_view(b.extension));
+                if (!cmp) cmp=std::string_view(a.name).compare(std::string_view(b.name));
+                return pane.reverse?cmp>0:cmp<0;
+            });
         }
         pane.marks.assign(rows.size(), false);
         pane.anchor = -1;
@@ -386,9 +429,17 @@ int main(int argc, char **argv) {
         present(true);
         present(false);
     });
-    ui->on_sort([&](bool first, bool reverse) {
-        (first ? left : right).reverse = reverse;
+    ui->on_sort([&](bool first, bool reverse,int key) {
+        auto &pane=first?left:right;
+        std::set<std::string> selected;
+        for (size_t i=0;i<pane.visible.size();++i)
+            if (pane.marks[i]) selected.emplace(pane.visible[i].name);
+        pane.reverse=reverse;
+        pane.sort_key=key;
         present(first);
+        for (size_t i=0;i<pane.visible.size();++i)
+            pane.marks[i]=selected.contains(std::string(pane.visible[i].name));
+        update_selection(first);
     });
 
     std::vector<SavedFolder> saved;
@@ -500,7 +551,48 @@ int main(int argc, char **argv) {
         if (code > 1) notice.start(slint::TimerMode::SingleShot, std::chrono::seconds(4),
                                   [&] { ui->set_status(0); });
     };
-    auto load = [&](bool first, std::string path) {
+    using Clock=std::chrono::steady_clock;
+    struct Snapshot {
+        std::string id,path;
+        Clock::time_point created;
+        Rows rows;
+    };
+    std::vector<Snapshot> cache;
+    auto publish = [&](bool first,bool failed,Rows rows) {
+        auto &state=first ? left : right;
+        if (!failed) {
+            auto &recent = history[serial];
+            std::erase(recent,state.path);
+            recent.insert(recent.begin(),state.path);
+            if (recent.size()>100) recent.pop_back();
+            show_history();
+        }
+        state.busy = false;
+        state.rows = std::move(rows);
+        present(first);
+        auto pos = state.positions.find(state.path);
+        float y = pos==state.positions.end() ? 0.f : pos->second;
+        if (!state.locate.empty()) {
+            for (size_t i=0;i<state.visible.size();++i) {
+                if (std::string_view(state.visible[i].name)!=state.locate) continue;
+                pick(first,int(i),0);
+                y=-44.f*float(i>2?i-2:0);
+                break;
+            }
+            state.locate.clear();
+        }
+        if (first) {
+            ui->set_left_scroll(y);
+            ui->set_left_failed(failed);
+            ui->set_left_busy(false);
+        } else {
+            ui->set_right_scroll(y);
+            ui->set_right_failed(failed);
+            ui->set_right_busy(false);
+        }
+        update_bookmarks();
+    };
+    auto load = [&](bool first, std::string path, bool reuse=false) {
         auto &pane = first ? left : right;
         if (pane.busy || ui->get_transferring() || !std::string_view(ui->get_pending()).empty()) return;
         path = normalize(path);
@@ -516,15 +608,25 @@ int main(int argc, char **argv) {
             pane.cursor = int(pane.trail.size())-1;
         }
         show_history();
+        const bool revisit=reuse && path!=pane.path && pane.locate.empty();
         pane.path = path;
-        pane.busy = true;
-        if (first) {
-            ui->set_left_path(slint::SharedString(path));
-            ui->set_left_busy(true);
-        } else {
-            ui->set_right_path(slint::SharedString(path));
-            ui->set_right_busy(true);
+        if (first) ui->set_left_path(slint::SharedString(path));
+        else ui->set_right_path(slint::SharedString(path));
+        auto now=Clock::now();
+        std::erase_if(cache,[&](const Snapshot &item) {
+            return item.id!=serial || now-item.created>=std::chrono::seconds(4) ||
+                   (!revisit && item.path==path);
+        });
+        if (revisit) {
+            for (auto it=cache.rbegin();it!=cache.rend();++it) {
+                if (it->path!=path) continue;
+                publish(first,false,it->rows);
+                return;
+            }
         }
+        pane.busy = true;
+        if (first) ui->set_left_busy(true);
+        else ui->set_right_busy(true);
         pane.worker = std::async(std::launch::async, [&, first, path, id=serial, closing] {
             Rows rows;
             bool failed = true;
@@ -535,40 +637,15 @@ int main(int argc, char **argv) {
                 }
             } catch (const std::exception &e) { std::cerr << e.what() << '\n'; }
             if (closing->load()) return;
-            slint::invoke_from_event_loop([&, first, closing, failed, rows=std::move(rows)]() mutable {
+            slint::invoke_from_event_loop([&, first, closing, failed, id, path, rows=std::move(rows)]() mutable {
                 if (closing->load()) return;
                 auto &state = first ? left : right;
-                if (!failed) {
-                    auto &recent = history[serial];
-                    std::erase(recent,state.path);
-                    recent.insert(recent.begin(),state.path);
-                    if (recent.size()>100) recent.pop_back();
-                    show_history();
+                if (state.path!=path || serial!=id) failed=true;
+                if (!failed && rows.size()<=3000 && state.locate.empty()) {
+                    if (cache.size()>=12) cache.erase(cache.begin());
+                    cache.push_back({id,path,Clock::now(),rows});
                 }
-                state.busy = false;
-                state.rows = std::move(rows);
-                present(first);
-                auto pos = state.positions.find(state.path);
-                float y = pos==state.positions.end() ? 0.f : pos->second;
-                if (!state.locate.empty()) {
-                    for (size_t i=0;i<state.visible.size();++i) {
-                        if (std::string_view(state.visible[i].name)!=state.locate) continue;
-                        pick(first,int(i),0);
-                        y=-44.f*float(i>2?i-2:0);
-                        break;
-                    }
-                    state.locate.clear();
-                }
-                if (first) {
-                    ui->set_left_scroll(y);
-                    ui->set_left_failed(failed);
-                    ui->set_left_busy(false);
-                } else {
-                    ui->set_right_scroll(y);
-                    ui->set_right_failed(failed);
-                    ui->set_right_busy(false);
-                }
-                update_bookmarks();
+                publish(first,failed,failed?Rows{}:std::move(rows));
             });
         });
     };
@@ -637,6 +714,8 @@ int main(int argc, char **argv) {
                     r.notice==link_manager::Ready || r.notice==link_manager::Waiting)
                     ui->set_link_message(link_manager::message(r.notice, ui->get_language()));
                 if (!force && !changed) return;
+                if (changed) { clear_clipboard(); remaining={}; ui->set_can_retry(false); }
+                cache.clear();
                 tick=0; ui->set_memory(""); sync_colors();
                 if (!online) {
                     left.rows.clear(); right.rows.clear();
@@ -682,7 +761,7 @@ int main(int argc, char **argv) {
             path += "/" + std::string(pane.visible[index].name);
         }
         if (index != -2) ui->set_query("");
-        load(first, path);
+        load(first, path, index!=-2);
     });
     ui->on_edit_path([&](bool first, slint::SharedString path) {
         active_left=first;
@@ -708,6 +787,8 @@ int main(int argc, char **argv) {
     });
     ui->on_choose_device([&](int i) {
         if (ui->get_link_busy() || ui->get_mcp_state() > 0 || i < 0 || size_t(i) >= devices.size() || ui->get_transferring()) return;
+        cache.clear();
+        clear_clipboard(); remaining={}; ui->set_can_retry(false);
         serial = std::string(devices[i]);
         ui->set_trusted(false); ui->set_dual(false); ui->set_phone_ip("");
         ui->set_device_index(i);
@@ -762,56 +843,106 @@ int main(int argc, char **argv) {
         return ui->get_device_index() >= 0 && !ui->get_link_busy() && !ui->get_viewing() && !ui->get_transferring() &&
                std::string_view(ui->get_pending()).empty() && !left.busy && !right.busy;
     };
+    std::atomic_bool stop_batch=false;
+    ui->on_stop_batch([&] {
+        if (ui->get_batch_transfer() && ui->get_transferring()) {
+            stop_batch=true;
+            ui->set_stopping(true);
+        }
+    });
+    ui->on_cancel_search([&] {
+        if (ui->get_searching()) { stop_batch=true; ui->set_stopping(true); }
+    });
     auto execute = [&] {
+        ui->set_searching(job.action==files::Search);
+        stop_batch=false;
+        bool resumable=job.action==files::Copy || job.action==files::Move ||
+                       job.action==files::Upload || job.action==files::Download;
+        ui->set_batch_transfer(resumable && job.names.size()>1);
+        ui->set_stopping(false);
+        ui->set_rate("");
+        if (resumable) { remaining={}; ui->set_can_retry(false); }
         ui->set_transferring(true);
         ui->set_total(job.action==files::Pack ? 1 : int(job.names.size()));
         ui->set_completed(0);
         ui->set_current("");
         ui->set_percent(-1);
         status(1);
-        transfer = std::async(std::launch::async, [&, task=job, closing]() mutable {
+        transfer = std::async(std::launch::async, [&, task=job, closing,resumable]() mutable {
             size_t done = 0;
+            bool stopped=false;
             try {
                 if (task.action == files::DragOut) task.destination = utf8(files::temporary_folder(fs::temp_directory_path()));
                 if (task.action==files::Pack || task.action==files::Unpack) {
                     files::archive(task);
                     done=task.names.size();
                 } else if (task.action==files::Search) {
-                    task.details=files::search(task);
+                    task.details=files::search(task,&stop_batch);
                     if (task.details.size()>500) task.details.resize(500);
                     done=1;
                 } else if (task.action==files::Checksum) {
                     task.argument=files::checksum(task);
                     done=1;
                 } else for (const auto &name : task.names) {
+                    if (done && stop_batch.load()) { stopped=true; break; }
                     if (task.action == files::Upload) task.argument = task.details.at(done);
                     if (closing->load()) break;
                     slint::invoke_from_event_loop([&, closing, done, name] {
                         if (closing->load()) return;
                         ui->set_percent(-1);
+                        ui->set_rate("");
                         ui->set_completed(int(done));
                         ui->set_current(slint::SharedString(name));
                     });
+                    auto progress=[&, closing](int percent,double speed,double seconds) {
+                        std::ostringstream rate;
+                        rate<<std::fixed<<std::setprecision(1);
+                        if (speed>=1048576) rate<<speed/1048576<<" MiB/s";
+                        else rate<<speed/1024<<" KiB/s";
+                        rate<<"  ·  ~"<<std::setprecision(0)<<seconds<<" s   ";
+                        slint::invoke_from_event_loop([&, closing, percent, text=rate.str()] {
+                            if (closing->load()) return;
+                            ui->set_percent(percent);
+                            ui->set_rate(slint::SharedString(text));
+                        });
+                    };
                     if (task.action == files::Edit)
                         task.original = files::read(task.device, files::child(task.folder, name), &task);
                     else if (task.action == files::Download || task.action == files::DragOut)
-                        files::download(task,name);
+                        files::download(task,name,progress);
                     else if (task.action == files::Inspect || task.action == files::ReadMode)
                         task.details = files::inspect(task.device, files::child(task.folder, name), task.action == files::Inspect);
-                    else files::transfer(task, name, [&, closing](int percent) {
-                        slint::invoke_from_event_loop([&, closing, percent] {
-                            if (!closing->load()) ui->set_percent(percent);
-                        });
-                    });
+                    else files::transfer(task,name,progress);
                     ++done;
                 }
             } catch (const std::exception &e) { std::cerr << e.what() << '\n'; }
             if (closing->load()) return;
-            slint::invoke_from_event_loop([&, done, closing, task=std::move(task)]() mutable {
+            slint::invoke_from_event_loop([&, done, closing, resumable, stopped, task=std::move(task)]() mutable {
                 if (closing->load()) return;
                 ui->set_completed(int(done));
                 ui->set_transferring(false);
+                ui->set_rate("");
+                ui->set_batch_transfer(false);
+                ui->set_searching(false);
+                if (task.action==files::Search && stop_batch.load()) { status(23); return; }
                 bool ok = done == task.names.size();
+                if (resumable && !ok && serial==task.device) {
+                    remaining=task;
+                    remaining.names.erase(remaining.names.begin(),remaining.names.begin()+done);
+                    if (task.action==files::Upload)
+                        remaining.details.erase(remaining.details.begin(),remaining.details.begin()+done);
+                    remaining.overwrite=false;
+                    remaining.from_clipboard=false;
+                    std::erase_if(remaining.renamed,[&](const auto &pair) {
+                        return std::find(remaining.names.begin(),remaining.names.end(),pair.first)==remaining.names.end();
+                    });
+                    ui->set_can_retry(true);
+                }
+                if (task.action==files::Move && task.device==clipboard.device && task.folder==clipboard.folder && clipboard.action==files::Move) {
+                    for (size_t i=0;i<done;++i) std::erase(clipboard.names,task.names[i]);
+                    ui->set_clipboard_count(int(clipboard.names.size()));
+                    if (clipboard.names.empty()) clear_clipboard();
+                }
                 if (task.action==files::Search || task.action==files::Checksum) {
                     if (!ok) { status(19); return; }
                     status(0);
@@ -842,7 +973,7 @@ int main(int argc, char **argv) {
                     ui->set_pending(slint::SharedString(files::child(task.folder, task.names.front())));
                     return;
                 }
-                if (task.action == files::Download) { status(ok ? 2 : 3); return; }
+                if (task.action == files::Download) { status(ok ? 2 : stopped ? 22 : 3); return; }
                 if (task.action == files::DragOut) {
                     std::vector<fs::path> paths;
                     auto folder = fs::u8path(task.destination);
@@ -905,8 +1036,9 @@ int main(int argc, char **argv) {
                     if (!ok) { status(8); return; }
                     ui->set_editing(false);
                 }
-                status(ok ? 2 : 3);
+                status(ok ? 2 : stopped ? 22 : 3);
                 if (ok) ui->set_query("");
+                cache.clear();
                 load(true, left.path);
                 load(false, right.path);
             });
@@ -1023,11 +1155,46 @@ int main(int argc, char **argv) {
             load(!first, path);
             return;
         }
+        if (action==41) {
+            if (remaining.names.empty() || remaining.device!=serial) return;
+            job=remaining;
+            std::string message;
+            for (size_t i=0;i<job.names.size();++i) {
+                const auto &name=job.names[i];
+                if (i) message+="\n";
+                if (job.action==files::Upload)
+                    message+=job.details[i]+"\n→ "+files::child(job.folder,name);
+                else {
+                    message+=files::child(job.folder,name)+"\n→ ";
+                    if (job.action==files::Download) message+=utf8(fs::u8path(job.destination)/fs::u8path(name));
+                    else message+=files::child(job.destination,job.target_name(name));
+                }
+            }
+            prompt(message);
+            return;
+        }
+        if (action==39) { clear_clipboard(); return; }
+        if (action==40) {
+            ui->set_show_hidden(!ui->get_show_hidden());
+            present(true); present(false); return;
+        }
+        const bool paste=action==38;
+        if (paste) {
+            if (clipboard.device!=serial || clipboard.names.empty()) return;
+            if (clipboard.action==files::Move && clipboard.folder==pane.path) { status(21); return; }
+            action=clipboard.action;
+        }
         bool cross = action == files::Move || action == files::Copy;
-        if (cross && (first ? ui->get_right_failed() : ui->get_left_failed())) { status(3); return; }
+        if (cross && !paste && (first ? ui->get_right_failed() : ui->get_left_failed())) { status(3); return; }
         job = {action, serial, pane.path, cross ? (first ? right.path : left.path) : pane.path};
+        if (paste) {
+            job=clipboard;
+            job.destination=pane.path;
+            job.from_clipboard=true;
+        }
         if (action==files::Search) {
             search_left=first;
+            ui->set_search_contents(false);
             job.names={"."};
             prompt(pane.path);
             ui->set_filename(ui->get_query());
@@ -1039,19 +1206,29 @@ int main(int argc, char **argv) {
         }
         std::string message;
         std::set<std::string> folders;
-        for (size_t i = 0; i < pane.visible.size(); ++i) {
+        if (paste) folders=clipboard_folders;
+        else for (size_t i = 0; i < pane.visible.size(); ++i) {
             if (!pane.marks[i]) continue;
             job.names.emplace_back(std::string(pane.visible[i].name));
             if (pane.visible[i].folder) folders.insert(job.names.back());
         }
+        if (action==36 || action==37) {
+            if (job.names.empty()) return;
+            clipboard=job;
+            clipboard.action=action==36?files::Copy:files::Move;
+            clipboard_folders=folders;
+            ui->set_cutting(action==37);
+            ui->set_clipboard_count(int(clipboard.names.size()));
+            return;
+        }
         if (cross) {
             std::set<std::string> existing;
-            for (const auto &row : (first ? right : left).rows) existing.emplace(std::string(row.name));
+            for (const auto &row : (paste ? pane : (first ? right : left)).rows) existing.emplace(std::string(row.name));
             files::plan_names(job, existing, folders);
         }
         for (const auto &name : job.names) {
             if (!message.empty()) message += "\n";
-            message += files::child(pane.path, name);
+            message += files::child(job.folder, name);
             if (cross) message += "\n→ " + files::child(job.destination, job.target_name(name));
         }
         if (job.names.empty()) return;
@@ -1215,7 +1392,10 @@ int main(int argc, char **argv) {
         if (job.action==files::Pack || job.action==files::Unpack || job.action==files::Search) {
             job.argument=std::string(ui->get_filename());
             auto lower=folded(job.argument);
-            if (!files::valid_name(job.argument) ||
+            job.search_contents=job.action==files::Search && ui->get_search_contents();
+            bool valid=job.search_contents ? !job.argument.empty() && job.argument.size()<=4096 &&
+                job.argument.find_first_of("\r\n")==std::string::npos : files::valid_name(job.argument);
+            if (!valid ||
                 (job.action==files::Pack && !(lower.ends_with(".zip") || lower.ends_with(".tar") ||
                 lower.ends_with(".tar.gz") || lower.ends_with(".tgz")))) { status(18); return; }
         }
@@ -1332,6 +1512,7 @@ int main(int argc, char **argv) {
         }
         if (tool=="ui_set_active") { active_left=first; return panel; }
         if (tool=="ui_refresh") {
+            cache.clear();
             if (first || args.value("panel","").empty()) load(true,left.path);
             if (!first || args.value("panel","").empty()) load(false,right.path);
             return "OK";
@@ -1395,7 +1576,7 @@ int main(int argc, char **argv) {
         if (argc > 4 && std::string_view(argv[4]) == "monet") { change_language(0); ui->set_monet(true); }
         timer.start(slint::TimerMode::Repeated, std::chrono::milliseconds(250), [&, attempts=0, gesture=0, pressed_at=0, navigation=false, editing=false]() mutable {
             if (++attempts < 60 && (ui->get_left_busy() || ui->get_right_busy() || attempts < 4)) return;
-            if (fixture && gesture < 13) {
+            if (fixture && gesture < 14) {
                 auto &window = ui->window();
                 using Button = slint::PointerEventButton;
                 auto start = slint::LogicalPosition({220, 256});
@@ -1458,7 +1639,7 @@ int main(int argc, char **argv) {
                     window.dispatch_pointer_release_event(start, Button::Left);
                     return;
                 }
-                case 5:
+                case 5: {
                     // The second swipe ends at row 8. Let momentum run for 250 ms.
                     window.dispatch_pointer_press_event(start, Button::Left);
                     window.dispatch_pointer_release_event(start, Button::Left);
@@ -1474,9 +1655,28 @@ int main(int argc, char **argv) {
                     ui->invoke_command(true, files::SelectExtension);
                     test_passed &= ui->get_left_count() == 2 && left.marks[2] && left.marks[3];
                     left.rows.resize(3);
+                    left.rows[2].bytes="5";
+                    auto other=left.rows.back();
+                    other.name="other.jpg"; other.bytes="1200"; other.extension="JPG"; other.modified="2027-01-01";
+                    left.rows.push_back(other);
+                    other.name=".hidden";
+                    left.rows.push_back(other);
+                    present(true);
+                    ui->invoke_command(true,40);
+                    test_passed &= left.visible.size()==4;
+                    ui->invoke_pick(true,2,0);
+                    for (int key:{1,2,3}) {
+                        ui->invoke_sort(true,key!=3,key);
+                        test_passed &= std::string_view(left.visible[2].name)=="other.jpg" && left.marks[3];
+                    }
+                    ui->invoke_sort(true,false,0);
+                    ui->invoke_command(true,40);
+                    test_passed &= left.visible.size()==5;
+                    left.rows.resize(3);
                     present(true);
                     ui->invoke_command(true, files::MirrorDirectory);
                     return;
+                }
                 case 6:
                     test_passed &= right.path == "/sdcard" && !ui->get_right_failed();
                     ui->invoke_browse(false, -4);
@@ -1497,7 +1697,16 @@ int main(int argc, char **argv) {
                     return;
                 case 9:
                     test_passed &= window.take_snapshot().has_value();
-                    ui->invoke_browse(true,-4);
+                    {
+                        auto started=Clock::now();
+                        ui->invoke_browse(true,-4);
+                        if (left.busy || left.rows.size()!=60) {
+                            std::cerr<<"Recent directory was not restored synchronously\n";
+                            test_passed=false;
+                        }
+                        std::cout<<"Cached back navigation (us): "
+                                 <<std::chrono::duration_cast<std::chrono::microseconds>(Clock::now()-started).count()<<'\n';
+                    }
                     return;
                 case 10:
                     test_passed &= window.take_snapshot().has_value();
@@ -1515,6 +1724,23 @@ int main(int argc, char **argv) {
                     ui->set_monet(false);
                     return;
                 case 12:
+                    if (!test_passed || serial!="ci-phone") { test_passed=false; timer.stop(); ui->hide(); return; }
+                    job={files::Copy,serial,"/fixture-source","/fixture-target",{"first.test","second.test"}};
+                    execute();
+                    ui->invoke_stop_batch();
+                    return;
+                case 13:
+                    if (ui->get_transferring() && attempts<60) { gesture=13; return; }
+                    if (!ui->get_can_retry() || ui->get_completed()!=1 || ui->get_status()!=22) {
+                        std::cerr<<"Batch stop failed, status "<<ui->get_status()<<" completed "<<ui->get_completed()<<'\n';
+                        test_passed=false;
+                    }
+                    ui->invoke_command(true,41);
+                    test_passed &= std::string_view(ui->get_pending())=="/fixture-source/second.test\n→ /fixture-target/second.test";
+                    ui->invoke_confirm(false);
+                    remaining={};
+                    ui->set_can_retry(false);
+                    status(0);
                     if (!test_passed) { timer.stop(); ui->hide(); }
                     return;
                 }
@@ -1569,7 +1795,7 @@ int main(int argc, char **argv) {
                     test_passed &= ui->get_operation() == files::Save;
                     ui->invoke_confirm(false);
                     ui->set_editing(false);
-                    ui->invoke_sort(true, false);
+                    ui->invoke_sort(true, false,0);
                     ui->invoke_pick(true, 0, 0);
                     ui->invoke_command(true, files::OpenOpposite);
                     test_passed &= right.path == "/sdcard/Download" && left.path == "/sdcard";
@@ -1745,6 +1971,20 @@ int main(int argc, char **argv) {
                 ui->invoke_pick(true, 0, 0);
                 ui->invoke_pick(true, 2, 1);
                 test_passed &= ui->get_left_count() == 2;
+                ui->invoke_command(true,36);
+                test_passed &= ui->get_clipboard_count()==2 && !ui->get_cutting();
+                ui->invoke_command(false,38);
+                test_passed &= job.folder=="/sdcard" && job.destination=="/data" &&
+                               job.action==files::Copy && job.names.size()==2;
+                ui->invoke_confirm(false);
+                ui->invoke_command(true,37);
+                ui->invoke_command(true,38);
+                test_passed &= ui->get_status()==21 && ui->get_cutting();
+                ui->invoke_command(false,38);
+                test_passed &= job.action==files::Move && job.from_clipboard;
+                ui->invoke_confirm(false);
+                ui->invoke_command(true,39);
+                test_passed &= ui->get_clipboard_count()==0;
                 ui->invoke_command(true, files::Delete);
                 test_passed &= std::string(ui->get_pending()) == "/sdcard/Download\n/sdcard/notes.txt";
                 ui->invoke_confirm(false);
@@ -1766,6 +2006,26 @@ int main(int argc, char **argv) {
                     window.dispatch_pointer_press_event(pos, slint::PointerEventButton::Left);
                     window.dispatch_pointer_release_event(pos, slint::PointerEventButton::Left);
                 };
+                test_passed &= window.take_snapshot().has_value();
+                click(220,344);
+                namespace keys=slint::platform::key_codes;
+                window.dispatch_key_press_event(keys::Control);
+                window.dispatch_key_press_event("c");
+                window.dispatch_key_release_event("c");
+                window.dispatch_key_release_event(keys::Control);
+                if (ui->get_clipboard_count()!=1) {
+                    std::cerr<<"Copy shortcut failed, selection "<<ui->get_left_count()<<'\n';
+                    test_passed=false;
+                }
+                ui->invoke_command(true,39);
+                window.dispatch_key_press_event(keys::F2);
+                window.dispatch_key_release_event(keys::F2);
+                if (std::string_view(ui->get_filename())!="notes.txt" || ui->get_operation()!=files::Rename) {
+                    std::cerr<<"F2 shortcut failed\n";
+                    test_passed=false;
+                }
+                ui->invoke_confirm(false);
+                ui->invoke_command(true,files::Clear);
                 ui->invoke_command(true, files::NewFolder);
                 test_passed &= window.take_snapshot().has_value();
                 // The newly created name field takes focus regardless of window scale and font metrics.
@@ -1781,7 +2041,7 @@ int main(int argc, char **argv) {
                 ui->invoke_confirm(true);
                 test_passed &= !ui->get_transferring() && ui->get_status() == 6;
                 ui->invoke_confirm(false);
-                ui->invoke_sort(true, true);
+                ui->invoke_sort(true, true,0);
                 test_passed &= std::string_view(left.visible.front().name) == "Music"
                            && !left.visible.back().folder;
                 ui->invoke_filter("MUS");

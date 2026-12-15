@@ -45,15 +45,18 @@ inline std::string checksum(const Task &task) {
     if (md5.size()!=32 || sha.size()!=64) throw std::runtime_error("Invalid digest");
     return "MD5\n"+md5+"\n\nSHA-256\n"+sha;
 }
-inline std::vector<std::string> search(const Task &task) {
+inline std::vector<std::string> search(const Task &task,const std::atomic_bool *stop=nullptr) {
     std::string pattern;
     for (char c:task.argument) {
         if (c=='[' || c==']' || c=='\\') pattern+='\\';
         pattern+=c;
     }
+    std::string filter=task.search_contents ?
+        " -type f -size -4194305c -exec grep -IlZF -e "+adb::quote(task.argument)+" {} +" :
+        " -iname "+adb::quote("*"+pattern+"*")+" -print0";
     auto data=adb::run({"-s",task.device,"shell","-T","su -c "+adb::quote(
-        "cd "+adb::quote(task.folder)+" && find . -mindepth 1 -iname "+adb::quote("*"+pattern+"*")+
-        " -print0 2>/dev/null | head -c 1048576")},nullptr,nullptr,45);
+        "cd "+adb::quote(task.folder)+" && find . -mindepth 1"+filter+
+        " 2>/dev/null | head -c 1048576")},nullptr,nullptr,45,{},stop);
     std::vector<std::string> paths;
     size_t i=0;
     while (paths.size()<501) {

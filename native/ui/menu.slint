@@ -20,6 +20,9 @@ component Action inherits Rectangle {
 
 export component FileMenu inherits Sheet {
     in property <int> count;
+    in property <bool> has-clipboard;
+    in property <bool> can-retry;
+    in property <bool> show-hidden;
     in property <bool> file;
     in property <bool> transfer-panel;
     callback command(int);
@@ -38,6 +41,12 @@ export component FileMenu inherits Sheet {
         content := VerticalLayout {
             width: view.visible-width;
             height: self.preferred-height;
+            if root.can-retry : Action { label: @tr("Retry remaining transfers…"); chosen => { root.command(41); } }
+            if root.count > 0 : Action { label: @tr("Copy"); chosen => { root.command(36); } }
+            if root.count > 0 : Action { label: @tr("Cut"); chosen => { root.command(37); } }
+            if root.has-clipboard : Action { label: @tr("Paste"); chosen => { root.command(38); } }
+            if root.has-clipboard : Action { label: @tr("Clear clipboard"); chosen => { root.command(39); } }
+            if root.count == 0 : Action { label: root.show-hidden ? @tr("Hide dotfiles") : @tr("Show dotfiles"); chosen => { root.command(40); } }
             Action { label: @tr("Search subfolders…"); chosen => { root.command(33); } }
             if root.count > 0 : Action { label: @tr("Create archive…"); chosen => { root.command(30); } }
             if root.count == 1 && root.file : Action { label: @tr("Extract to folder…"); chosen => { root.command(31); } }

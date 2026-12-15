@@ -35,6 +35,8 @@ struct Task {
     std::string image_format;
     std::map<std::string, std::string> renamed;
     bool overwrite=false;
+    bool from_clipboard=false;
+    bool search_contents=false;
     size_t offset=0;
     bool has_more=false;
     const std::string &target_name(const std::string &name) const {
@@ -251,7 +253,7 @@ mv -nT "$src" "$dst" && [ ! -e "$src" ] && [ ! -L "$src" ])");
 }
 
 // Skip polling for short operations. Progress for folders is measured by completed items.
-inline void transfer(const Task &task, const std::string &name, std::function<void(int)> report) {
+inline void transfer(const Task &task, const std::string &name, std::function<void(int,double,double)> report) {
     if (task.action != Copy && task.action != Move && task.action != Upload)
         return execute(task, name);
     std::mutex mutex;
@@ -262,6 +264,7 @@ inline void transfer(const Task &task, const std::string &name, std::function<vo
             stage = path;
         });
     });
+    const auto started=std::chrono::steady_clock::now();
     while (worker.wait_for(std::chrono::milliseconds(450)) != std::future_status::ready) {
         try {
             std::string src;
@@ -271,8 +274,10 @@ inline void transfer(const Task &task, const std::string &name, std::function<vo
             double total = 0, written = 0;
             if (task.action == Upload) {
                 if (src.empty()) continue;
-                total = 2.0 * std::filesystem::file_size(std::filesystem::u8path(task.argument));
-                auto cmd = "stat -c %s " + adb::quote(src) + "; if [ -f " + adb::quote(dst) +
+                auto local=std::filesystem::u8path(task.argument);
+                if (!std::filesystem::is_regular_file(local)) continue;
+                total = 2.0 * std::filesystem::file_size(local);
+                auto cmd = "stat -c %s " + adb::quote(src) + " 2>/dev/null; if [ -f " + adb::quote(dst) +
                            " ]; then stat -c %s " + adb::quote(dst) + "; fi";
                 std::istringstream stats(adb::root(task.device, cmd));
                 double copied = 0;
@@ -285,7 +290,12 @@ inline void transfer(const Task &task, const std::string &name, std::function<vo
                 std::istringstream stats(adb::root(task.device, cmd));
                 stats >> total >> written;
             }
-            if (total > 0) report(int(std::clamp(100 * written / total, 0.0, 99.0)));
+            if (total>0 && written>0) {
+                double seconds=std::chrono::duration<double>(std::chrono::steady_clock::now()-started).count();
+                double speed=written/seconds;
+                report(int(std::clamp(100*written/total,0.0,99.0)),
+                       task.action==Upload?speed/2:speed,std::max(0.0,total-written)/speed);
+            }
         } catch (const std::exception &) {
             // A fast rename or cleanup may remove the sampled path before stat runs.
         }

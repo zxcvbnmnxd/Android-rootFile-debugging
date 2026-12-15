@@ -83,32 +83,33 @@ jobs:
           display=()
           if [[ "$RUNNER_OS" == Linux ]]; then display=(xvfb-run -a); fi
           "${display[@]}" ctest --test-dir build/ci -C Release --output-on-failure --timeout 45
-      - name: Package desktop preview and check runtime
+      - name: Package desktop beta and check runtime
         shell: bash
         run: |
           cmake --install build/ci --config Release --prefix package
+          test -s package/MIGRATION.md
           if [[ -d "$SLINT_ROOT/licenses" ]]; then cp -R "$SLINT_ROOT/licenses" package/; fi
           case "$RUNNER_OS" in
             Windows)
               cp build/ci/Release/slint_cpp.dll package/
               ./package/dny.exe --smoke-test
-              (cd package && cmake -E tar cf ../dny-windows-x64.zip --format=zip .)
+              (cd package && cmake -E tar cf ../dny-3.0-beta-windows-x64.zip --format=zip .)
               ;;
             Linux)
               cp -L "$SLINT_ROOT"/lib/libslint_cpp.so* package/
               xvfb-run -a ./package/dny --smoke-test
-              tar czf dny-linux-x64.tar.gz -C package .
+              tar czf dny-3.0-beta-linux-x64.tar.gz -C package .
               ;;
             macOS)
               cp build/ci/libslint_cpp.dylib package/
               codesign --force --sign - package/dny
               ./package/dny --smoke-test
-              tar czf dny-macos-arm64.tar.gz -C package .
+              tar czf dny-3.0-beta-macos-arm64.tar.gz -C package .
               ;;
           esac
       - uses: actions/upload-artifact@v4
         with:
-          name: dny-${{ matrix.platform }}
-          path: dny-${{ matrix.platform }}.*
+          name: dny-3.0-beta-${{ matrix.platform }}
+          path: dny-3.0-beta-${{ matrix.platform }}.*
           if-no-files-found: error
           retention-days: 14

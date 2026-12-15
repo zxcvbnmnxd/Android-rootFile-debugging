@@ -21,7 +21,7 @@ static Json rpc(const Json &data,const Json &tools,const McpHost::Handler &handl
             auto v = params.value("protocolVersion","");
             if (v != "2024-11-05" && v != "2025-03-26" && v != "2025-06-18") v = "2025-11-25";
             out = {{"protocolVersion",v},{"capabilities",{{"tools",Json::object()}}},
-                   {"serverInfo",{{"name","Dny"},{"version","3.0.0"}}}};
+                   {"serverInfo",{{"name","Dny"},{"version","3.0.0-beta"}}}};
         } else if (method == "ping") out = Json::object();
         else if (method == "tools/list") out = {{"tools",tools}};
         else if (method == "tools/call") {

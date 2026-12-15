@@ -2,7 +2,7 @@ import { ListView } from "std-widgets.slint";
 import { Spinner, Button } from "themed.slint";
 import { Scheme, Badge, IconAction, Title, Hint, Sheet } from "controls.slint";
 
-export struct Entry { name: string, folder: bool, extension: string, kind: int, details: string }
+export struct Entry { name: string, folder: bool, extension: string, kind: int, details: string, bytes: string, modified: string }
 
 export component Pane inherits Sheet {
     in property <bool> first;
@@ -32,15 +32,48 @@ export component Pane inherits Sheet {
     callback navigate(int);
     callback toggle-bookmark();
     callback sort();
+    callback shortcut(int);
+    in property <bool> shortcuts-enabled;
+    in property <int> clipboard-count;
+    in property <bool> cutting;
+    out property <int> sort-key;
+    keys := FocusScope {
+        key-pressed(e) => {
+            if !root.shortcuts-enabled || root.busy || root.locked || root.failed { return reject; }
+            if e.modifiers.control || e.modifiers.meta {
+                if e.text == "c" || e.text == "C" { root.shortcut(36); return accept; }
+                if e.text == "x" || e.text == "X" { root.shortcut(37); return accept; }
+                if e.text == "v" || e.text == "V" { root.shortcut(38); return accept; }
+                if e.text == "a" || e.text == "A" { root.shortcut(8); return accept; }
+                if e.text == "h" || e.text == "H" { root.shortcut(40); return accept; }
+                if e.modifiers.shift && (e.text == "N" || e.text == "n") { root.shortcut(2); return accept; }
+            } else if e.text == Key.F2 && root.count == 1 { root.shortcut(3); return accept; }
+            else if e.text == Key.Delete && root.count > 0 { root.shortcut(4); return accept; }
+            else if e.text == Key.F5 { root.navigate(-2); return accept; }
+            else if e.text == Key.Backspace { root.navigate(-1); return accept; }
+            else if e.text == Key.Escape { root.shortcut(9); return accept; }
+            return reject;
+        }
+    }
     min-width: 304px;
     horizontal-stretch: 1;
-    changed busy => { if !root.busy { address.text = root.path; } }
+    private property <bool> waiting;
+    changed busy => {
+        root.waiting = false;
+        if !root.busy { address.text = root.path; }
+    }
+    Timer {
+        running: root.busy && !root.waiting;
+        interval: 180ms;
+        triggered => { root.waiting = root.busy; }
+    }
     changed path => { address.text = root.path; }
     border-width: target ? 2px : 1px;
     border-color: target ? Scheme.primary : Scheme.line;
     TouchArea {
         enabled: !root.locked && !root.busy && !root.failed;
         pointer-event(e) => {
+            if e.kind == PointerEventKind.down { keys.focus(); }
             if e.kind == PointerEventKind.down && e.button == PointerEventButton.right {
                 root.pick(-1, 0);
                 root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y, false);
@@ -115,6 +148,7 @@ export component Pane inherits Sheet {
                     accepted => {
                         root.edit-path(self.text);
                         self.text = root.path;
+                        keys.focus();
                     }
                     changed has-focus => { if !self.has-focus { self.text = root.path; } }
                     key-pressed(event) => {
@@ -145,7 +179,27 @@ export component Pane inherits Sheet {
             padding-left: 12px;
             padding-right: 12px;
             spacing: 4px;
-            Hint { text: @tr("Name"); }
+            for label[i] in [@tr("Name"), @tr("Size"), @tr("Modified"), @tr("Type")] : Rectangle {
+                width: sort-label.preferred-width + 14px;
+                border-radius: 12px;
+                background: root.sort-key == i ? Scheme.selected : sort-hit.has-hover ? Scheme.hover : transparent;
+                sort-label := Text {
+                    text: label;
+                    color: root.sort-key == i ? Scheme.on-selected : Scheme.muted;
+                    horizontal-alignment: center; vertical-alignment: center;
+                    font-size: 12px;
+                }
+                sort-hit := TouchArea {
+                    enabled: !root.busy && !root.locked;
+                    mouse-cursor: pointer;
+                    clicked => {
+                        keys.focus();
+                        root.reverse = root.sort-key == i ? !root.reverse : (i == 1 || i == 2);
+                        root.sort-key = i;
+                        root.sort();
+                    }
+                }
+            }
             Rectangle {
                 width: 26px;
                 border-radius: 12px;
@@ -166,9 +220,9 @@ export component Pane inherits Sheet {
                 }
             }
             Rectangle { horizontal-stretch: 1; }
-            Hint { text: @tr("Type"); }
+
         }
-        if root.busy : Rectangle {
+        if root.busy && (root.failed || root.rows.length == 0) : Rectangle {
             vertical-stretch: 1;
             Spinner { width: 32px; height: 32px; x: (parent.width - self.width)/2; y: (parent.height - self.height)/2; }
         }
@@ -188,10 +242,11 @@ export component Pane inherits Sheet {
                 clicked => { root.navigate(-2); }
             }
         }
-        if !root.busy && !root.failed && root.rows.length > 0 : area := Rectangle {
+        if !root.failed && root.rows.length > 0 : area := Rectangle {
             vertical-stretch: 1;
             property <length> row-height: 44px;
             list := ListView {
+                opacity: root.busy ? 0.55 : 1;
                 content-y <=> root.scroll-position;
                 for entry[index] in root.rows : Rectangle {
                     height: area.row-height;
@@ -254,7 +309,7 @@ export component Pane inherits Sheet {
             }
             // Capture on a stationary surface so recycling a scrolled row cannot end a gesture.
             hit := TouchArea {
-                enabled: !root.locked;
+                enabled: !root.locked && !root.busy;
                 x: 0px; y: 0px;
                 width: list.visible-width; height: list.visible-height;
                 property <int> hover-index: floor((self.mouse-y - list.content-y) / area.row-height);
@@ -326,6 +381,7 @@ export component Pane inherits Sheet {
                 pointer-event(event) => {
                     if event.kind == PointerEventKind.down && self.origin < 0 &&
                         (event.button == PointerEventButton.left || event.button == PointerEventButton.right) {
+                        keys.focus();
                         self.right = event.button == PointerEventButton.right;
                         self.stop-scroll();
                         self.sampled = animation-tick();
@@ -373,6 +429,12 @@ export component Pane inherits Sheet {
                     }
                 }
             }
+            // Keep the previous frame visible during a short ADB round trip.
+            if root.busy : TouchArea { }
+            if root.waiting && root.busy : Spinner {
+                width: 32px; height: 32px;
+                x: (parent.width - self.width)/2; y: (parent.height - self.height)/2;
+            }
             Timer {
                 interval: 16ms;
                 running: hit.coasting;
@@ -390,11 +452,28 @@ export component Pane inherits Sheet {
             }
         }
         Rectangle { height: 1px; background: Scheme.line; }
-        Hint {
-            height: 22px;
-            text: root.count > 0 ? @tr("Selected") + "   " + root.count + " / " + root.rows.length :
-                @tr("Items") + "   " + root.rows.length;
-            overflow: elide;
+        HorizontalLayout {
+            height: 24px; spacing: 6px;
+            Hint {
+                text: root.count > 0 ? @tr("Selected") + "   " + root.count + " / " + root.rows.length :
+                    @tr("Items") + "   " + root.rows.length;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+            if root.clipboard-count > 0 : Rectangle {
+                width: paste-label.preferred-width + 16px;
+                background: paste-hit.has-hover ? Scheme.hover : Scheme.selected;
+                border-radius: 12px;
+                paste-label := Text {
+                    text: (root.cutting ? @tr("Move here") : @tr("Paste")) + " · " + root.clipboard-count;
+                    color: Scheme.on-selected; font-size: 12px;
+                    horizontal-alignment: center; vertical-alignment: center;
+                }
+                paste-hit := TouchArea {
+                    enabled: !root.busy && !root.failed && !root.locked;
+                    mouse-cursor: pointer; clicked => { keys.focus(); root.shortcut(38); }
+                }
+            }
         }
     }
 }

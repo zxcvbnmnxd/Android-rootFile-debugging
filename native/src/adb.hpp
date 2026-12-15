@@ -1,5 +1,7 @@
 #pragma once
 #include <array>
+#include <atomic>
+#include <algorithm>
 #include <ostream>
 #include <memory>
 #include <functional>
@@ -32,10 +34,15 @@ class Deadline {
     bool done=false;
     std::thread watcher;
 public:
-    Deadline(int seconds, std::function<void()> cancel) {
-        if (seconds>0) watcher=std::thread([this,seconds,cancel] {
+    Deadline(int seconds, std::function<void()> cancel,const std::atomic_bool *stop=nullptr) {
+        if (seconds>0) watcher=std::thread([this,seconds,cancel,stop] {
             std::unique_lock lock(mutex);
-            if (!signal.wait_for(lock,std::chrono::seconds(seconds),[this]{return done;})) cancel();
+            const auto end=std::chrono::steady_clock::now()+std::chrono::seconds(seconds);
+            while (!done) {
+                auto now=std::chrono::steady_clock::now();
+                if (now>=end || (stop && stop->load())) { cancel(); break; }
+                signal.wait_until(lock,stop?std::min(end,now+std::chrono::milliseconds(100)):end);
+            }
         });
     }
     void finish() {
@@ -75,9 +82,15 @@ inline std::pair<std::wstring, std::wstring> windows_command(const std::vector<s
 
 // Pass arguments directly to adb. File names must never be interpreted by the host shell.
 inline std::string run(std::vector<std::string> args, const std::string *input = nullptr, std::ostream *sink = nullptr,
-                       int timeout_seconds=0) {
+                       int timeout_seconds=0, const std::function<void(size_t)> &on_chunk={},
+                       const std::atomic_bool *stop=nullptr) {
     std::string result;
     std::array<char, 8192> buf;
+    auto consume=[&](size_t n) {
+        if (sink) sink->write(buf.data(),n);
+        else result.append(buf.data(),n);
+        if (on_chunk) on_chunk(n);
+    };
 #ifdef _WIN32
     auto [exe, cmd] = windows_command(args);
     SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
@@ -117,10 +130,10 @@ inline std::string run(std::vector<std::string> args, const std::string *input =
     if (stream != INVALID_HANDLE_VALUE) CloseHandle(stream);
     CloseHandle(wr);
     if (!ok) { CloseHandle(rd); throw std::runtime_error("adb start"); }
-    Deadline deadline(timeout_seconds,[handle=pi.hProcess] { TerminateProcess(handle,124); });
+    Deadline deadline(timeout_seconds,[handle=pi.hProcess] { TerminateProcess(handle,124); },stop);
     DWORD n;
     while (ReadFile(rd, buf.data(), DWORD(buf.size()), &n, nullptr) && n)
-        if (sink) sink->write(buf.data(), n); else result.append(buf.data(), n);
+        consume(n);
     CloseHandle(rd);
     WaitForSingleObject(pi.hProcess, INFINITE);
     deadline.finish();
@@ -150,12 +163,12 @@ inline std::string run(std::vector<std::string> args, const std::string *input =
     posix_spawn_file_actions_destroy(&actions);
     close(fds[1]);
     if (error) { close(fds[0]); throw std::runtime_error("adb start"); }
-    Deadline deadline(timeout_seconds,[pid] { kill(pid,SIGKILL); });
+    Deadline deadline(timeout_seconds,[pid] { kill(pid,SIGKILL); },stop);
     for (;;) {
         auto n = read(fds[0], buf.data(), buf.size());
         if (n < 0 && errno == EINTR) continue;
         if (n <= 0) break;
-        if (sink) sink->write(buf.data(), n); else result.append(buf.data(), n);
+        consume(n);
     }
     close(fds[0]);
     deadline.finish();
@@ -180,29 +193,22 @@ inline std::string root(const std::string &serial, const std::string &command) {
     return run({"-s", serial, "shell", "-T", "su -c " + quote(command)});
 }
 
-// NUL-framed pairs keep newlines intact. A failed stat batch omits the
-// attributes instead of assigning a missing file's metadata to its neighbor.
+// Android may spawn /system/bin/printf on every invocation. Send a whole
+// batch of NUL-delimited names, an empty sentinel, and a single stat block.
+// ././ identifies directories without dereferencing symlinks for stat.
 inline std::string detailed_list(const std::string &serial,const std::string &path) {
     return root(serial,"cd "+quote(path)+R"sh( && [ -r . ] || exit 1
 export LC_ALL=C
 batch() {
     info=$(stat -c '%s|%y|%A' "$@" 2>/dev/null) || info=
-    for file do
-        if [ -d "$file" ]; then printf '%s/\000' "${file#./}"; else printf '%s\000' "${file#./}"; fi
-        if [ -n "$info" ]; then
-            printf '%s\000' "${info%%"$nl"*}"
-            info=${info#*"$nl"}
-        else printf '\000'; fi
-    done
+    printf '%s\000' DNY4 "$@" '' "$info"
 }
-nl='
-'
-printf '\000DNY3\000'
 set --
 for f in ./.[!.]* ./..?* ./*; do
     [ -e "$f" ] || [ -L "$f" ] || continue
+    if [ -d "$f" ]; then f="./$f"; fi
     set -- "$@" "$f"
-    if [ "$#" -ge 96 ]; then batch "$@"; set --; fi
+    if [ "$#" -ge 256 ]; then batch "$@" || exit 1; set --; fi
 done
 if [ "$#" -gt 0 ]; then batch "$@"; fi)sh");
 }

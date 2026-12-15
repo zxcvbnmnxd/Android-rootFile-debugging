@@ -1,6 +1,6 @@
 // Opt-in integration test. Only creates and removes its own temporary entries.
 #include "terminal.hpp"
-#include "download.hpp"
+#include "file_tools.hpp"
 #include "phone_status.hpp"
 #include <iostream>
 
@@ -33,20 +33,28 @@ int main(int argc, char **argv) {
             std::cerr << "expected " << task.argument.size() << " got " << actual.size() << " [" << actual << "]\n";
             throw std::runtime_error("round trip");
         }
+        Task find{Search,id,dir};
+        find.argument="第二行";
+        find.search_contents=true;
+        auto matches=files::search(find);
+        if (matches.size()!=1 || matches.front()!=child(dir,file)) throw std::runtime_error("content search");
+        find.search_contents=false;
+        find.argument="*.txt";
+        if (files::search(find)!=matches) throw std::runtime_error("filename search");
         reject(file); // stale editor
         task.action = Rename;
         task.argument = "renamed";
         execute(task, file);
         task.destination = child(dir, "sub");
         task.action = Copy;
-        transfer(task, "renamed", [](int) {});
+        transfer(task, "renamed", [](int,double,double) {});
         reject("renamed");
         task.action = Delete;
         execute(task, "renamed");
         task.folder = child(dir, "sub");
         task.destination = dir;
         task.action = Move;
-        transfer(task, "renamed", [](int) {});
+        transfer(task, "renamed", [](int,double,double) {});
         task.folder = dir;
         auto folder = inspect(id, child(dir, "sub"), true);
         if (folder[1] == "—" || folder[0] != "directory") throw std::runtime_error("directory info");
@@ -97,7 +105,7 @@ int main(int argc, char **argv) {
         auto bytes = upload.u8string();
         task.action = Upload;
         task.argument.assign(reinterpret_cast<const char *>(bytes.data()),bytes.size());
-        transfer(task,"tree",[](int){});
+        transfer(task,"tree",[](int,double,double){});
         task.folder = child(dir,"tree");
         task.names = {"large.txt"};
         if (terminal::supported(task)) throw std::runtime_error("non-ELF allowed");
@@ -118,7 +126,7 @@ int main(int argc, char **argv) {
         fs::remove_all(local);
         task.action = Delete;
         execute(task,"tree");
-        if (phone_status::memory(id).empty()) throw std::runtime_error("no memory info");
+        if (phone_status::memory(id).find("/data")==std::string::npos) throw std::runtime_error("no memory info");
         adb::root(id, "rmdir " + adb::quote(child(dir, "sub")) + " " + adb::quote(dir));
         std::cout << "File operations passed; temporary directory removed\n";
     } catch (const std::exception &e) {
