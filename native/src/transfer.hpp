@@ -1,5 +1,6 @@
 #pragma once
 #include "download.hpp"
+#include <cstdint>
 #include <picosha2.h>
 
 namespace files {
@@ -32,7 +33,12 @@ inline void stream_verified(Task &t,const std::string &name,const DownloadProgre
         if (up) {
             if (fs::is_symlink(local)) throw std::runtime_error("symlink");
             if (fs::is_directory(local)) return "dir";
-            return std::to_string(fs::file_size(local))+":"+std::to_string(fs::last_write_time(local).time_since_epoch().count());
+            // libc++ can use 128-bit file clock ticks. Keep existing checkpoint
+            // strings compatible and reject timestamps that would lose precision.
+            const auto ticks=fs::last_write_time(local).time_since_epoch().count();
+            const auto stamp=static_cast<int64_t>(ticks);
+            if (stamp!=ticks) throw std::runtime_error("file timestamp out of range");
+            return std::to_string(fs::file_size(local))+":"+std::to_string(stamp);
         }
         return run(t.device,"f="+src+R"(; [ ! -L "$f" ] || exit 1
 if [ -d "$f" ]; then echo dir; elif [ -f "$f" ]; then stat -c '%s:%i:%y' "$f"; else exit 1; fi)");

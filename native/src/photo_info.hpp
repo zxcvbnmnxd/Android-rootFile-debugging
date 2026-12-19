@@ -1,5 +1,6 @@
 #pragma once
 #include <bit>
+#include <cstdint>
 #include <map>
 #include <set>
 #include <sstream>
