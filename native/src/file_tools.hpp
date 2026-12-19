@@ -4,13 +4,14 @@
 #include <unordered_map>
 #include <iomanip>
 
+#include "archive_api.hpp"
 namespace files {
 // Indices match the glyphs in Pane. Folders and unknown files use their own fallback.
 inline int kind(std::string name) {
     static const auto types=[] {
         std::unordered_map<std::string,int> map;
         int index=0;
-        for (auto group:{"jpg jpeg png bmp webp gif","mp4 mkv avi mov flv webm m4v ts 3gp mpg",
+        for (auto group:{"jpg jpeg png bmp webp gif tga psd ppm pgm jfif jpe hdr pic","mp4 mkv avi mov flv webm m4v ts 3gp mpg",
              "mp3 m4a aac wav wma ogg opus flac amr","zip tar gz tgz bz2 xz 7z rar zst jar",
              "apk apks xapk aab","sh bash zsh fish bat cmd ps1 rc",
              "c h cpp hpp cc rs java kt kts swift js jsx tsx py rb php go css html lua smali slint qml",
@@ -51,15 +52,18 @@ inline std::vector<std::string> search(const Task &task,const std::atomic_bool *
         if (c=='[' || c==']' || c=='\\') pattern+='\\';
         pattern+=c;
     }
+    auto arg=adb::quote(task.argument);
     std::string filter=task.search_contents ?
-        " -type f -size -4194305c -exec grep -IlZF -e "+adb::quote(task.argument)+" {} +" :
+        " -type f -exec grep -IlZ"+std::string(task.regex?"E":"F")+" -e "+arg+" {} +" :
+        task.regex ? " -print0 2>/dev/null | grep -izZE -e "+arg :
         " -iname "+adb::quote("*"+pattern+"*")+" -print0";
+    auto validate=task.regex ? "printf '' | grep -E -e "+arg+" 2>/dev/null; [ $? -lt 2 ] || exit 1; " : "";
     auto data=adb::run({"-s",task.device,"shell","-T","su -c "+adb::quote(
-        "cd "+adb::quote(task.folder)+" && find . -mindepth 1"+filter+
-        " 2>/dev/null | head -c 1048576")},nullptr,nullptr,45,{},stop);
+        validate+"cd "+adb::quote(task.folder)+" && find . -mindepth 1"+filter+
+        " 2>/dev/null | head -c 8388608")},nullptr,nullptr,45,{},stop);
     std::vector<std::string> paths;
     size_t i=0;
-    while (paths.size()<501) {
+    while (i<data.size()) {
         auto n=data.find('\0',i);
         if (n==std::string::npos) break;
         auto item=data.substr(i,n-i);
@@ -70,13 +74,13 @@ inline std::vector<std::string> search(const Task &task,const std::atomic_bool *
 }
 
 // Invoke the system libarchive frontend directly; never pass user paths to a host shell.
-inline void run_archive(std::vector<std::string> args) {
+inline void run_archive(std::vector<std::string> args,bool curl=false) {
 #ifdef _WIN32
     wchar_t sys[MAX_PATH]{};
     auto length=GetSystemDirectoryW(sys,MAX_PATH);
     if (!length || length>=MAX_PATH) throw std::runtime_error("System directory unavailable");
-    auto exe=fs::path(sys)/L"tar.exe";
-    std::wstring command=L"tar.exe";
+    auto exe=fs::path(sys)/(curl?L"curl.exe":L"tar.exe");
+    std::wstring command=exe.filename().wstring();
     for (auto &arg:args) {
         if (arg.find('"')!=arg.npos || arg.ends_with('\\')) throw std::runtime_error("Invalid argument");
         command+=L" \""+fs::u8path(arg).wstring()+L"\"";
@@ -92,9 +96,9 @@ inline void run_archive(std::vector<std::string> args) {
     CloseHandle(process.hThread); CloseHandle(process.hProcess);
 #else
 #ifdef __APPLE__
-    args.insert(args.begin(),"/usr/bin/tar");
+    args.insert(args.begin(),curl?"/usr/bin/curl":"/usr/bin/tar");
 #else
-    args.insert(args.begin(),"bsdtar");
+    args.insert(args.begin(),curl?"curl":"bsdtar");
 #endif
     std::vector<char*> argv;
     for (auto &a:args) argv.push_back(a.data());
@@ -132,7 +136,13 @@ inline void unpack(const fs::path &source,const fs::path &folder) {
             throw std::runtime_error("Unsupported archive entry");
     }
 }
-inline void archive(const Task &task) {
+inline std::vector<std::string> archive_entries(const Task &task) {
+    auto tmp=temporary_folder(fs::temp_directory_path());
+    struct Cleanup { fs::path p; ~Cleanup(){ std::error_code ec; fs::remove_all(p,ec); } } cleanup{tmp};
+    fetch(task.device,child(task.folder,task.names.at(0)),tmp/"input");
+    return archive_api::read(tmp/"input",{}, {});
+}
+inline void archive(const Task &task,const std::function<void(int)> &progress=[](int){}) {
     if (!valid_name(task.argument) || task.names.empty()) throw std::runtime_error("Invalid archive");
     auto tmp=temporary_folder(fs::temp_directory_path());
     struct Cleanup { fs::path p; ~Cleanup(){ std::error_code ec; fs::remove_all(p,ec); } } cleanup{tmp};
@@ -140,13 +150,20 @@ inline void archive(const Task &task) {
     fs::create_directory(input); fs::create_directory(output);
     auto target=local_child(output,task.argument);
     if (task.action==Pack) {
-        for (auto &name:task.names) fetch(task.device,child(task.folder,name),local_child(input,name));
-        pack(input,target);
+        int done=0;
+        for (auto &name:task.names) {
+            fetch(task.device,child(task.folder,name),local_child(input,name));
+            progress(int(35*++done/task.names.size()));
+        }
+        archive_api::zip(input,target,task.password,progress);
     } else {
         auto src=input/"source";
         fetch(task.device,child(task.folder,task.names.front()),src);
-        unpack(src,target);
+        progress(35);
+        archive_api::read(src,target,task.password,task.original,progress);
     }
+    progress(85);
     adb::upload(task.device,path_text(target),task.folder,task.argument,[](const auto &){});
+    progress(100);
 }
 }

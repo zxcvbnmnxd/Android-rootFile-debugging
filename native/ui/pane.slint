@@ -2,7 +2,7 @@ import { ListView } from "std-widgets.slint";
 import { Spinner, Button } from "themed.slint";
 import { Scheme, Badge, IconAction, Title, Hint, Sheet } from "controls.slint";
 
-export struct Entry { name: string, folder: bool, extension: string, kind: int, details: string, bytes: string, modified: string }
+export struct Entry { name: string, folder: bool, extension: string, kind: int, details: string, bytes: string, modified: string, executable: bool }
 
 export component Pane inherits Sheet {
     in property <bool> first;
@@ -33,6 +33,8 @@ export component Pane inherits Sheet {
     callback toggle-bookmark();
     callback sort();
     callback shortcut(int);
+    callback preload(int);
+    callback binding(string,bool) -> int;
     in property <bool> shortcuts-enabled;
     in property <int> clipboard-count;
     in property <bool> cutting;
@@ -41,12 +43,9 @@ export component Pane inherits Sheet {
         key-pressed(e) => {
             if !root.shortcuts-enabled || root.busy || root.locked || root.failed { return reject; }
             if e.modifiers.control || e.modifiers.meta {
-                if e.text == "c" || e.text == "C" { root.shortcut(36); return accept; }
-                if e.text == "x" || e.text == "X" { root.shortcut(37); return accept; }
-                if e.text == "v" || e.text == "V" { root.shortcut(38); return accept; }
-                if e.text == "a" || e.text == "A" { root.shortcut(8); return accept; }
-                if e.text == "h" || e.text == "H" { root.shortcut(40); return accept; }
-                if e.modifiers.shift && (e.text == "N" || e.text == "n") { root.shortcut(2); return accept; }
+                if root.binding(e.text,e.modifiers.shift) > 0 {
+                    root.shortcut(root.binding(e.text,e.modifiers.shift)); return accept;
+                }
             } else if e.text == Key.F2 && root.count == 1 { root.shortcut(3); return accept; }
             else if e.text == Key.Delete && root.count > 0 { root.shortcut(4); return accept; }
             else if e.text == Key.F5 { root.navigate(-2); return accept; }
@@ -434,6 +433,11 @@ export component Pane inherits Sheet {
             if root.waiting && root.busy : Spinner {
                 width: 32px; height: 32px;
                 x: (parent.width - self.width)/2; y: (parent.height - self.height)/2;
+            }
+            Timer {
+                interval: 380ms;
+                running: hit.has-hover && !hit.pressed && !hit.coasting && !root.busy && !root.locked;
+                triggered => { root.preload(hit.hover-index); }
             }
             Timer {
                 interval: 16ms;

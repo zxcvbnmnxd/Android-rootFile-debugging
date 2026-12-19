@@ -196,8 +196,8 @@ inline std::string root(const std::string &serial, const std::string &command) {
 // Android may spawn /system/bin/printf on every invocation. Send a whole
 // batch of NUL-delimited names, an empty sentinel, and a single stat block.
 // ././ identifies directories without dereferencing symlinks for stat.
-inline std::string detailed_list(const std::string &serial,const std::string &path) {
-    return root(serial,"cd "+quote(path)+R"sh( && [ -r . ] || exit 1
+inline std::string listing_script(const std::string &path) {
+    return "cd "+quote(path)+R"sh( && [ -r . ] || exit 1
 export LC_ALL=C
 batch() {
     info=$(stat -c '%s|%y|%A' "$@" 2>/dev/null) || info=
@@ -210,7 +210,10 @@ for f in ./.[!.]* ./..?* ./*; do
     set -- "$@" "$f"
     if [ "$#" -ge 256 ]; then batch "$@" || exit 1; set --; fi
 done
-if [ "$#" -gt 0 ]; then batch "$@"; fi)sh");
+if [ "$#" -gt 0 ]; then batch "$@"; fi)sh";
+}
+inline std::string detailed_list(const std::string &serial,const std::string &path) {
+    return root(serial,listing_script(path));
 }
 
 inline std::string list(const std::string &serial, const std::string &path) {

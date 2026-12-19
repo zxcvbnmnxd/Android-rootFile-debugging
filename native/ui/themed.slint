@@ -38,7 +38,8 @@ export component Button inherits Pressable {
     in property <string> text;
     in property <bool> secondary;
     accessible-label: text;
-    min-width: max(48px, label.preferred-width + 34px);
+    in property <bool> checked;
+    min-width: max(48px, label.preferred-width + 34px + (root.checked ? 30px : 0px));
     height: 40px;
     border-radius: 20px;
     border-width: self.focused ? 2px : 0px;
@@ -49,6 +50,11 @@ export component Button inherits Pressable {
         background: root.secondary ? Scheme.on-selected : Scheme.surface;
         opacity: root.pressed ? 0.20 : root.hovered ? 0.10 : 0;
         animate opacity { duration: 100ms; }
+    }
+    if root.checked : Image {
+        source: @image-url("icons/check.svg");
+        x: (root.width - label.preferred-width)/2 - 22px; y: (root.height - self.height)/2;
+        width: 18px; height: 18px; colorize: label.color;
     }
     label := Text {
         text: root.text;
@@ -138,6 +144,7 @@ export component ComboBox inherits Pressable {
 }
 
 export component LineEdit inherits Rectangle {
+    in property <bool> secret;
     in-out property <string> text <=> field.text;
     in property <string> placeholder-text;
     callback accepted();
@@ -152,6 +159,7 @@ export component LineEdit inherits Rectangle {
         text: root.placeholder-text;
     }
     field := TextInput {
+        input-type: root.secret ? InputType.password : InputType.text;
         x: 14px; width: parent.width - (root.text == "" ? 28px : 64px);
         height: parent.height;
         font-size: 15px;
@@ -172,45 +180,86 @@ export component TextEdit inherits Rectangle {
     in-out property <string> text <=> field.text;
     in property <bool> read-only;
     in property <bool> code;
+    in property <bool> highlighted;
+    private property <length> caret-x;
+    private property <length> caret-y;
+    in property <bool> follow;
+    changed text => { if root.follow { scroll.content-y = min(0px,scroll.visible-height - scroll.content-height); } }
     in property <string> numbers;
+    in property <string> family;
+    in property <length> point-size: 15px;
+    out property <length> text-x: scroll.x;
+    out property <length> scroll-x: scroll.content-x;
+    out property <length> text-width: scroll.visible-width;
+    out property <length> text-height: scroll.visible-height;
+    callback modified(string);
+    callback request-save();
+    callback request-find();
+    callback request-close();
+    private property <length> gutter: root.code ? max(54px, line-metric.preferred-width * 7 + 12px) : 0px;
+    line-metric := Text { visible: false; text: "0"; font-family: root.family; font-size: root.point-size; }
+    out property <length> row-height: line-metric.preferred-height;
+    out property <length> scroll-y: scroll.content-y;
     public function highlight(start:int,end:int) {
         field.focus();
         field.set-selection-offsets(start,end);
     }
     forward-focus: field;
-    background: Scheme.surface;
+    background: root.highlighted ? transparent : Scheme.surface;
     border-radius: 12px;
     border-color: field.has-focus ? Scheme.primary : Scheme.line;
     border-width: field.has-focus ? 2px : 1px;
     vertical-stretch: 1;
-    scroll := ScrollView {
-        x: 12px; y: 10px;
-        width: parent.width - 24px; height: parent.height - 20px;
-        property <length> gutter: root.code ? 72px : 0px;
-        content-width: root.code ? max(self.visible-width, field.preferred-width + self.gutter + 16px) : self.visible-width;
-        content-height: max(self.visible-height, field.preferred-height);
-        if root.code : Text {
-            text: root.numbers; color: Scheme.muted; font-size: 15px;
-            width: 60px; y: 0px; height: parent.content-height;
+    // Keep the gutter stationary during horizontal scrolling. Both text columns
+    // use the same font metrics and the same vertical content offset.
+    if root.code : Rectangle {
+        x: 3px; y: 10px; width: root.gutter - 3px; height: scroll.visible-height;
+        clip: true;
+        Rectangle { x: parent.width - 1px; width: 1px; background: Scheme.line; }
+        Text {
+            x: 0px; y: scroll.content-y;
+            width: parent.width - 12px; height: scroll.content-height;
+            text: root.numbers; color: Scheme.muted;
+            font-family: root.family; font-size: root.point-size;
             horizontal-alignment: right;
         }
+    }
+    scroll := ScrollView {
+        x: 12px + root.gutter; y: 10px;
+        width: parent.width - 24px - root.gutter; height: parent.height - 20px;
+        content-width: root.code ? max(self.visible-width, field.preferred-width + 16px) : self.visible-width;
+        content-height: max(self.visible-height, field.preferred-height + (root.code ? root.row-height : 0px));
         field := TextInput {
-            font-size: 15px;
+            font-size: root.point-size; font-family: root.family;
+            edited => { if root.code { root.modified(self.text); } }
             single-line: false; wrap: root.code ? TextWrap.no-wrap : TextWrap.char-wrap;
-            x: scroll.gutter; width: scroll.content-width - scroll.gutter; height: scroll.content-height;
-            read-only: root.read-only; color: Scheme.ink;
+            x: 0px; y: 0px; width: scroll.content-width; height: scroll.content-height;
+            horizontal-alignment: left;
+            key-pressed(e) => {
+                if root.code && (e.modifiers.control || e.modifiers.meta) {
+                    if e.text == "f" || e.text == "F" { root.request-find(); return accept; }
+                    if !root.read-only && (e.text == "s" || e.text == "S") { root.request-save(); return accept; }
+                }
+                if root.code && e.text == Key.Escape { root.request-close(); return accept; }
+                return reject;
+            }
+            read-only: root.read-only; color: root.highlighted ? transparent : Scheme.ink;
             selection-background-color: Scheme.primary;
             selection-foreground-color: Scheme.on-primary;
             cursor-position-changed(pos) => {
+                root.caret-x = pos.x; root.caret-y = pos.y;
                 if pos.x + scroll.content-x < 0px { scroll.content-x = -pos.x; }
-                if pos.x + scroll.gutter + scroll.content-x + 10px > scroll.visible-width {
-                    scroll.content-x = min(0px,scroll.visible-width - pos.x - scroll.gutter - 10px);
+                if pos.x + scroll.content-x + 10px > scroll.visible-width {
+                    scroll.content-x = min(0px,scroll.visible-width - pos.x - 10px);
                 }
                 if pos.y + scroll.content-y < 0px { scroll.content-y = -pos.y; }
-                if pos.y + scroll.content-y + 22px > scroll.visible-height {
-                    scroll.content-y = min(0px, scroll.visible-height - pos.y - 22px);
+                if pos.y + scroll.content-y + root.row-height + 2px > scroll.visible-height {
+                    scroll.content-y = min(0px, scroll.visible-height - pos.y - root.row-height - 2px);
                 }
             }
+        }
+        if root.highlighted && field.has-focus && !root.read-only : Rectangle {
+            x: root.caret-x; y: root.caret-y; width: 1.5px; height: root.row-height; background: Scheme.primary;
         }
     }
 }

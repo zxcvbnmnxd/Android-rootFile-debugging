@@ -43,6 +43,47 @@ static Json rpc(const Json &data,const Json &tools,const McpHost::Handler &handl
     return reply;
 }
 
+// The desktop calls the same read-only device handlers even when HTTP is off.
+std::string McpHost::query_device(const std::string &id,int tool,const std::string &filter,
+                                  int option,bool third_party,const std::string &tag) {
+    static const char *names[]={"packages","processes","logcat","screenshot","net_info","blocks","package_info"};
+    mcp::require(!id.empty() && tool>=0 && tool<7 && filter.size()<=512 && tag.size()<=128);
+    if (tool==3) return mcp::screenshot_png(id);
+    Json args=Json::object();
+    if (tool==0) args["third_party_only"]=third_party;
+    if (tool==1) {
+        args["sort"]=option==1?"cpu":option==2?"pid":"rss";
+        args["top_n"]=500;
+    }
+    if (tool==2) {
+        args["lines"]=500;
+        args["level"]=std::string(1,"VDIWEF"[std::clamp(option,0,5)]);
+        if (!filter.empty()) args["package"]=filter;
+        if (!tag.empty()) args["tag"]=tag;
+    }
+    if (tool==6) {
+        mcp::require(!filter.empty() && !filter.starts_with('-'));
+        args["package"]=filter;
+    }
+    auto output=mcp::device_call(id,names[tool],args,25).get<std::string>();
+    if (tool==0 || tool==1) {
+        std::istringstream lines(output);
+        output.clear();
+        for (std::string line;std::getline(lines,line);) {
+            if (tool==0) {
+                if (!line.starts_with("package:")) continue;
+                line.erase(0,8);
+            } else if (line.find("PID ")!=line.npos) continue;
+            if (line.find(filter)!=line.npos) output+=line+"\n";
+        }
+    }
+    std::erase(output,'\r');
+    std::replace(output.begin(),output.end(),'\0',' ');
+    if (output.size()>2*1024*1024) output=output.substr(0,2*1024*1024)+"\n…";
+    // Log buffers can contain malformed UTF-8, which Slint strings cannot accept.
+    return Json::parse(Json(output).dump(-1,' ',false,Json::error_handler_t::replace)).get<std::string>();
+}
+
 static std::string choose_device() {
     std::istringstream listing(adb::run({"devices"}));
     std::string line, device;

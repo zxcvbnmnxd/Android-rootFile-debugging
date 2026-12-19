@@ -13,7 +13,7 @@ namespace files {
 enum Action { NewFile=1, NewFolder, Rename, Delete, Copy, Move, Edit, SelectAll, Clear, Save, Upload,
               Discard, Run, Inspect, ReadMode, ChangeMode, Properties = 18, Download, DragOut,
               UploadPrompt, InvertSelection, SelectFiles, SelectFolders, OpenOpposite,
-              MirrorDirectory, SelectExtension, Pack=30, Unpack, Checksum, Search, Results, Digest };
+              MirrorDirectory, SelectExtension, Pack=30, Unpack, Checksum, Search, Results, Digest, Symlink=42, Trash, Restore, Purge, Contents };
 
 inline bool valid_name(const std::string &s) {
     return !s.empty() && s != "." && s != ".." && s.find('/') == s.npos &&
@@ -39,6 +39,14 @@ struct Task {
     bool search_contents=false;
     size_t offset=0;
     bool has_more=false;
+    bool recursive=false, regex=false;
+    std::string uid,gid,password,peer;
+    size_t page=0;
+    std::string stage,signature;
+    uint64_t transferred=0;
+    int encoding=0;
+    size_t jump=0,match=0;
+    std::vector<size_t> scanned;
     const std::string &target_name(const std::string &name) const {
         auto it = renamed.find(name);
         return it == renamed.end() ? name : it->second;
@@ -90,11 +98,11 @@ inline void validate_text(const std::string &result) {
     }
 }
 
-inline std::string read(const std::string &id, const std::string &path, Task *preview = nullptr) {
+inline std::string read(const std::string &id, const std::string &path, Task *preview = nullptr,bool raw=false) {
     if (preview) {
         auto suffix = path.substr(path.find_last_of('.') + 1);
         for (auto &c : suffix) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
-        for (auto fmt : {"png","jpg","jpeg","bmp","gif","webp"}) if (suffix == fmt) preview->image_format = fmt;
+        for (auto fmt : {"png","jpg","jpeg","bmp","gif","webp","psd","tga","ppm","pgm","jfif","jpe","hdr","pic"}) if (suffix == fmt) preview->image_format = fmt;
     }
     bool image = preview && !preview->image_format.empty();
     // exec-out keeps LF and CRLF intact on Windows but does not propagate the shell exit code.
@@ -125,14 +133,32 @@ inline std::string read(const std::string &id, const std::string &path, Task *pr
         size_t len = c < 128 ? 1 : c < 224 ? 2 : c < 240 ? 3 : 4;
         if (pos+len > data.size()) data.resize(pos);
     }
+    if (raw && data.size()<=limit) return data;
     if (data.size() > limit || data.find('\0') != data.npos)
         throw std::runtime_error("not a small text file");
     validate_text(data);
     return data;
 }
 
+// Windows adb shell can translate CRLF and Ctrl-Z on standard input.
+inline std::string shell_input(std::string_view data) {
+    constexpr char alphabet[]="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    out.reserve((data.size()+2)/3*4);
+    unsigned bits=0;
+    int n=0;
+    for (unsigned char c:data) {
+        bits=(bits<<8)|c;
+        n+=8;
+        while (n>=6) { n-=6; out+=alphabet[(bits>>n)&63]; }
+    }
+    if (n) out+=alphabet[(bits<<(6-n))&63];
+    while (out.size()%4) out+='=';
+    return out;
+}
+
 inline void save(const Task &task, const std::string &path) {
-    if (task.argument.size() > limit || read(task.device, path) != task.original)
+    if (task.argument.size() > limit || read(task.device, path,nullptr,true) != task.original)
         throw std::runtime_error("file changed or too large");
     // Keep the original intact if writing fails or the transport ends early.
     auto script = "f=" + adb::quote(path) + "\nexpected=" + std::to_string(task.argument.size()) +
@@ -142,10 +168,11 @@ set -e
 tmp=$(mktemp "$dir/.dny.XXXXXXXX")
 trap 'rm -f "$tmp"' EXIT
 cp -p "$f" "$tmp"
-cat > "$tmp"
+base64 -d > "$tmp"
 [ "$(stat -c %s "$tmp")" = "$expected" ] || exit 1
 mv -f "$tmp" "$f")sh";
-    adb::run({"-s", task.device, "shell", "-T", "su -c " + adb::quote(script)}, &task.argument);
+    auto encoded=shell_input(task.argument);
+    adb::run({"-s", task.device, "shell", "-T", "su -c " + adb::quote(script)}, &encoded);
 }
 
 inline bool valid_mode(const std::string &mode) {
@@ -213,6 +240,20 @@ fi)sh");
     } else throw std::runtime_error("Unexpected merge result");
 }
 
+inline std::vector<std::string> trash_entries(const Task &t) {
+    auto data=adb::root(t.device,"cd "+adb::quote(t.folder)+R"sh( || exit 1
+for d in .dny-trash.????????; do
+    [ -d "$d" ] && [ ! -L "$d" ] || continue
+    for f in "$d"/.[!.]* "$d"/..?* "$d"/*; do
+        if [ -e "$f" ] || [ -L "$f" ]; then printf '%s\0' "$f"; fi
+    done
+done)sh");
+    std::istringstream input(data);
+    std::vector<std::string> entries;
+    for (std::string s;std::getline(input,s,'\0');) entries.push_back(s);
+    return entries;
+}
+
 inline void execute(const Task &t, const std::string &name,
                     const std::function<void(const std::string &)> &staging = [](const auto &) {}) {
     auto src = child(t.folder, name);
@@ -222,10 +263,27 @@ inline void execute(const Task &t, const std::string &name,
     switch (t.action) {
     case ChangeMode: {
         if (!valid_mode(t.argument)) throw std::runtime_error("invalid mode");
-        auto actual = adb::root(t.device, "[ ! -L " + q + " ] && chmod " + t.argument + " " + q +
-                                           " && stat -c %a " + q);
-        if (std::stoi(actual, nullptr, 8) != std::stoi(t.argument, nullptr, 8))
-            throw std::runtime_error("mode not applied");
+        for (auto &v:{t.uid,t.gid})
+            if (!v.empty() && (v.size()>10 || v.find_first_not_of("0123456789")!=v.npos || std::stoull(v)>=4294967295ULL))
+                throw std::runtime_error("invalid owner");
+        auto run=[&](std::string op) {
+            return t.recursive ? "find "+q+" -xdev ! -type l -exec "+op+" {} + || exit 1\n" :
+                                 op+" "+q+" || exit 1\n";
+        };
+        std::string script="[ ! -L "+q+" ] || exit 1\n";
+        if (!t.uid.empty() || !t.gid.empty()) script+=run("chown "+t.uid+(t.gid.empty()?"":":"+t.gid));
+        script+=run("chmod "+t.argument);
+        std::istringstream check(adb::root(t.device,script+"stat -c '%a %u %g' "+q));
+        std::string mode,u,g;
+        if (!(check>>mode>>u>>g) || std::stoi(mode,nullptr,8)!=std::stoi(t.argument,nullptr,8) ||
+            (!t.uid.empty() && u!=t.uid) || (!t.gid.empty() && g!=t.gid)) throw std::runtime_error("permissions not applied");
+        break;
+    }
+    case Symlink: {
+        if (!t.argument.starts_with('/') || t.argument=="/" || !valid_name(t.argument.substr(t.argument.rfind('/')+1)))
+            throw std::runtime_error("invalid link path");
+        auto dest=adb::quote(t.argument);
+        adb::root(t.device,"[ -e "+q+" ] && [ ! -e "+dest+" ] && [ ! -L "+dest+" ] && ln -sT "+q+" "+dest);
         break;
     }
     case NewFile:
@@ -234,9 +292,26 @@ inline void execute(const Task &t, const std::string &name,
     case NewFolder:
         adb::root(t.device, "mkdir " + q);
         break;
-    case Delete:
-        adb::root(t.device, "rm -r " + q);
+    case Delete: {
+        auto bin=adb::root(t.device,"cd "+adb::quote(t.folder)+" || exit 1\nf="+adb::quote("./"+name)+R"sh(
+d=$(mktemp -d .dny-trash.XXXXXXXX) || exit 1
+mv -nT "$f" "$d/$f" && [ ! -e "$f" ] && [ ! -L "$f" ] && { printf '%s' "$d"; exit 0; }
+rmdir "$d"; exit 1)sh");
+        if (bin.starts_with(".dny-trash.") && bin.size()==19) staging(child(child(t.folder,bin),name));
         break;
+    }
+    case Restore:
+    case Purge: {
+        if (!t.argument.starts_with(".dny-trash.") || t.argument.size()!=19 || !valid_name(t.argument))
+            throw std::runtime_error("invalid trash");
+        auto bin=adb::quote(child(t.folder,t.argument));
+        auto item=adb::quote(child(child(t.folder,t.argument),name));
+        auto cmd=t.action==Restore ? "[ ! -e "+q+" ] && [ ! -L "+q+" ] && mv -nT "+item+" "+q :
+                                   "rm -r "+item;
+        adb::root(t.device,"[ -d "+bin+" ] && [ ! -L "+bin+" ] && "+cmd+
+            " && [ ! -e "+item+" ] && [ ! -L "+item+" ] || exit 1; rmdir "+bin+" 2>/dev/null || :");
+        break;
+    }
     case Rename:
     case Move: {
         auto dest = child(t.destination, t.action == Rename ? t.argument : t.target_name(name));

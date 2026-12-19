@@ -947,3 +947,411 @@ msgstr "搜索文件内容"
 msgctxt "App"
 msgid "Exact text · files up to 4 MiB · first 500 matches"
 msgstr "精确文本 · 单个文件不超过 4 MiB · 最多显示 500 项"
+
+msgctxt "App"
+msgid "Tools"
+msgstr "工具"
+
+msgctxt "App"
+msgid "Device tools"
+msgstr "设备工具"
+
+msgctxt "App"
+msgid "Copy results"
+msgstr "复制结果"
+
+msgctxt "App"
+msgid "Capture"
+msgstr "截取屏幕"
+
+msgctxt "App"
+msgid "Read logs"
+msgstr "读取日志"
+
+msgctxt "App"
+msgid "Query"
+msgstr "查询"
+
+msgctxt "App"
+msgid "Packages"
+msgstr "应用包"
+
+msgctxt "App"
+msgid "Processes"
+msgstr "进程"
+
+msgctxt "App"
+msgid "Screenshot"
+msgstr "手机截图"
+
+msgctxt "App"
+msgid "Network"
+msgstr "网络"
+
+msgctxt "App"
+msgid "Partitions"
+msgstr "分区"
+
+msgctxt "App"
+msgid "Filter by package name"
+msgstr "按包名筛选"
+
+msgctxt "App"
+msgid "Process name, PID or user"
+msgstr "进程名、PID 或用户"
+
+msgctxt "App"
+msgid "Package (optional)"
+msgstr "包名（可选）"
+
+msgctxt "App"
+msgid "Third-party only"
+msgstr "仅第三方"
+
+msgctxt "App"
+msgid "Memory (RSS)"
+msgstr "内存（RSS）"
+
+msgctxt "App"
+msgid "Tag (optional)"
+msgstr "标签（可选）"
+
+msgctxt "App"
+msgid "Latest 500 log entries · click Read logs to refresh"
+msgstr "最近 500 条日志 · 点击「读取日志」刷新"
+
+msgctxt "App"
+msgid "Top 500 · PID / user / RSS (KiB) / CPU % / name"
+msgstr "前 500 项 · PID / 用户 / 内存（KiB）/ CPU % / 名称"
+
+msgctxt "App"
+msgid "Copy package name"
+msgstr "复制包名"
+
+msgctxt "App"
+msgid "Details"
+msgstr "详情"
+
+msgctxt "App"
+msgid "Back to packages"
+msgstr "返回应用列表"
+
+msgctxt "App"
+msgid "Save PNG to Downloads"
+msgstr "保存 PNG 到下载目录"
+
+msgctxt "App"
+msgid "Connect a device first"
+msgstr "请先连接设备"
+
+msgctxt "App"
+msgid "Query failed. Check device, permissions and filters."
+msgstr "查询失败，请检查设备、权限和筛选条件。"
+
+msgctxt "App"
+msgid "Capture the current screen, then click the preview to zoom."
+msgstr "点击「截取屏幕」获取当前画面，点击预览图可放大。"
+
+msgctxt "App"
+msgid "Read a snapshot of the device log."
+msgstr "点击「读取日志」获取手机日志。"
+
+msgctxt "App"
+msgid "Click Query to read from the selected device."
+msgstr "点击「查询」读取当前设备的信息。"
+
+msgctxt "App"
+msgid "Link failed. Check the folder, filesystem and existing names."
+msgstr "软链接创建失败，请检查目录、文件系统和重名项。"
+
+msgctxt "App"
+msgid "Create symbolic link"
+msgstr "创建软链接"
+
+msgctxt "App"
+msgid "New link · absolute Android path, existing items are kept"
+msgstr "新链接的手机绝对路径 · 不覆盖已有文件"
+
+msgctxt "FileMenu"
+msgid "Create symbolic link…"
+msgstr "创建软链接…"
+
+msgctxt "FileMenu"
+msgid "Trash in this folder…"
+msgstr "本目录回收站…"
+
+msgctxt "FileMenu"
+msgid "Browse archive…"
+msgstr "浏览压缩包…"
+
+msgctxt "FileMenu"
+msgid "Move to trash"
+msgstr "移入回收站"
+
+msgctxt "FileMenu"
+msgid "‹  Back"
+msgstr "‹  返回"
+
+msgctxt "FileMenu"
+msgid "•••   More"
+msgstr "•••   更多"
+
+msgctxt "App"
+msgid "Trash in this folder"
+msgstr "本目录回收站"
+
+msgctxt "App"
+msgid "Restore without overwriting?"
+msgstr "恢复到原位？不会覆盖同名文件"
+
+msgctxt "App"
+msgid "Archive contents"
+msgstr "压缩包内容"
+
+msgctxt "App"
+msgid "Move to trash?"
+msgstr "移入回收站？"
+
+msgctxt "App"
+msgid "Restore from More → Trash in this folder. Space stays in use."
+msgstr "可从「更多 → 本目录回收站」恢复。仍占用空间。"
+
+msgctxt "App"
+msgid "Restore"
+msgstr "恢复"
+
+msgctxt "App"
+msgid "Delete permanently"
+msgstr "永久删除"
+
+msgctxt "App"
+msgid "Regex"
+msgstr "正则表达式"
+
+msgctxt "App"
+msgid "File contents · up to 4 MiB per file"
+msgstr "文件内容 · 单文件不超过 4 MiB"
+
+msgctxt "App"
+msgid "Relative path · extended regex"
+msgstr "相对路径 · 扩展正则表达式"
+
+msgctxt "App"
+msgid "File name · * and ? supported"
+msgstr "文件名 · 支持 * 和 ?"
+
+msgctxt "App"
+msgid "Recursive"
+msgstr "递归修改子目录及文件"
+
+msgctxt "App"
+msgid "UID · optional"
+msgstr "UID · 留空不改"
+
+msgctxt "App"
+msgid "GID · optional"
+msgstr "GID · 留空不改"
+
+msgctxt "App"
+msgid "ZIP password · optional"
+msgstr "ZIP 密码 · 可选"
+
+msgctxt "App"
+msgid "Check stable releases at startup"
+msgstr "启动时检查正式版更新"
+
+msgctxt "App"
+msgid "No newer release"
+msgstr "暂无新版"
+
+msgctxt "App"
+msgid "Check failed"
+msgstr "检查失败"
+
+msgctxt "App"
+msgid "Available"
+msgstr "发现新版"
+
+msgctxt "App"
+msgid "Check now"
+msgstr "立即检查"
+
+msgctxt "App"
+msgid "Copy link"
+msgstr "复制链接"
+
+msgctxt "App"
+msgid "Ctrl/Cmd · Copy, cut, paste, select all, hidden files, new folder (+ means Shift)"
+msgstr "Ctrl/Cmd 快捷键 · 复制、剪切、粘贴、全选、隐藏文件、新建文件夹（+ 表示 Shift）"
+
+msgctxt "App"
+msgid "Invalid keys"
+msgstr "按键无效"
+
+msgctxt "App"
+msgid "Apply"
+msgstr "应用"
+
+msgctxt "App"
+msgid "Reset"
+msgstr "重置"
+
+msgctxt "App"
+msgid "Use Copy between devices. Move and overwrite are disabled."
+msgstr "跨手机请使用复制，暂不支持移动和覆盖。"
+
+msgctxt "App"
+msgid "Transfer cancelled"
+msgstr "传输已取消"
+
+msgctxt "App"
+msgid "Pause"
+msgstr "暂停"
+
+msgctxt "App"
+msgid "Resume"
+msgstr "继续"
+
+msgctxt "App"
+msgid "Cancel transfer"
+msgstr "取消传输"
+
+msgctxt "App"
+msgid "Line"
+msgstr "行号"
+
+msgctxt "App"
+msgid "Go to line"
+msgstr "跳转行号"
+
+msgctxt "App"
+msgid "Restore failed. Check for a name conflict."
+msgstr "恢复失败，请检查原目录是否有同名文件。"
+
+msgctxt "App"
+msgid "Move to trash"
+msgstr "移入回收站"
+
+msgctxt "App"
+msgid "Same mode for folders and files. Directories need execute access."
+msgstr "目录和文件将设为相同权限。进入目录需要执行权限。"
+
+msgctxt "App"
+msgid "Enter 3 or 4 octal digits for the selected items."
+msgstr "输入 3 或 4 位八进制权限值，应用于所有选中项。"
+
+msgctxt "App"
+msgid "Drag the six dots to reorder or move between groups. Click the arrow to collapse or expand."
+msgstr "拖动六个圆点可排序或移到其他组，点击箭头可折叠或展开分组。"
+
+msgctxt "App"
+msgid "Drag to reorder"
+msgstr "拖动排序"
+
+msgctxt "App"
+msgid "Expand group"
+msgstr "展开分组"
+
+msgctxt "App"
+msgid "Collapse group"
+msgstr "折叠分组"
+
+msgctxt "FileMenu"
+msgid "Transfer queue…"
+msgstr "传输队列…"
+
+msgctxt "FileMenu"
+msgid "All trash…"
+msgstr "全局回收站…"
+
+msgctxt "App"
+msgid "Copy folders between devices without overwriting."
+msgstr "跨手机目录请使用不覆盖复制。"
+
+msgctxt "App"
+msgid "Transfer queue"
+msgstr "传输队列"
+
+msgctxt "App"
+msgid "All trash"
+msgstr "全局回收站"
+
+msgctxt "App"
+msgid "Auto-delete tracked items after 30 days"
+msgstr "自动清理已记录且超过 30 天的项目"
+
+msgctxt "App"
+msgid "Restore all"
+msgstr "全部恢复"
+
+msgctxt "App"
+msgid "Remove first"
+msgstr "移除首项"
+
+msgctxt "App"
+msgid "Queue"
+msgstr "加入队列"
+
+msgctxt "App"
+msgid "Start queue"
+msgstr "启动队列"
+
+msgctxt "App"
+msgid "Local APK path"
+msgstr "电脑上的 APK 绝对路径"
+
+msgctxt "App"
+msgid "Install APK"
+msgstr "安装 APK"
+
+msgctxt "App"
+msgid "Latest 500 lines"
+msgstr "最近 500 条日志"
+
+msgctxt "App"
+msgid "Live"
+msgstr "实时刷新"
+
+msgctxt "App"
+msgid "Export logs"
+msgstr "导出日志"
+
+msgctxt "App"
+msgid "End PID"
+msgstr "结束指定 PID"
+
+msgctxt "App"
+msgid "Freeze"
+msgstr "冻结"
+
+msgctxt "App"
+msgid "Enable"
+msgstr "解冻"
+
+msgctxt "App"
+msgid "Clear data"
+msgstr "清除数据"
+
+msgctxt "App"
+msgid "Uninstall"
+msgstr "卸载"
+
+msgctxt "App"
+msgid "Download update"
+msgstr "下载更新"
+
+msgctxt "App"
+msgid "Install alongside"
+msgstr "并排安装"
+
+msgctxt "App"
+msgid "App data will be lost for the current Android user."
+msgstr "当前 Android 用户的应用数据将丢失，无法通过回收站恢复。"
+
+msgctxt "App"
+msgid "Extract item"
+msgstr "单独提取"
+
+msgctxt "App"
+msgid "File contents · includes large files"
+msgstr "文件内容 · 包含大文件"

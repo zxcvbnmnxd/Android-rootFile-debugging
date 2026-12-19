@@ -19,16 +19,20 @@ component Action inherits Rectangle {
 }
 
 export component FileMenu inherits Sheet {
+    private property <bool> more;
+    private property <bool> directory-actions: root.count == 0 ? !root.more : root.more;
     in property <int> count;
     in property <bool> has-clipboard;
     in property <bool> can-retry;
     in property <bool> show-hidden;
     in property <bool> file;
+    in property <bool> archive;
+    in property <bool> runnable;
     in property <bool> transfer-panel;
     callback command(int);
     in property <length> max-menu-height;
     width: 246px;
-    height: min(root.max-menu-height, content.preferred-height + 36px);
+    height: min(root.max-menu-height, content.preferred-height + 34px);
     border-radius: 16px;
     drop-shadow-blur: 18px;
     drop-shadow-color: #0002;
@@ -41,42 +45,49 @@ export component FileMenu inherits Sheet {
         content := VerticalLayout {
             width: view.visible-width;
             height: self.preferred-height;
-            if root.can-retry : Action { label: @tr("Retry remaining transfers…"); chosen => { root.command(41); } }
-            if root.count > 0 : Action { label: @tr("Copy"); chosen => { root.command(36); } }
-            if root.count > 0 : Action { label: @tr("Cut"); chosen => { root.command(37); } }
-            if root.has-clipboard : Action { label: @tr("Paste"); chosen => { root.command(38); } }
-            if root.has-clipboard : Action { label: @tr("Clear clipboard"); chosen => { root.command(39); } }
-            if root.count == 0 : Action { label: root.show-hidden ? @tr("Hide dotfiles") : @tr("Show dotfiles"); chosen => { root.command(40); } }
-            Action { label: @tr("Search subfolders…"); chosen => { root.command(33); } }
-            if root.count > 0 : Action { label: @tr("Create archive…"); chosen => { root.command(30); } }
-            if root.count == 1 && root.file : Action { label: @tr("Extract to folder…"); chosen => { root.command(31); } }
-            if root.count == 1 && root.file : Action { label: @tr("MD5 and SHA-256"); chosen => { root.command(32); } }
-            if root.count > 0 : Action { label: @tr("Copy path"); chosen => { root.command(28); } }
-            if root.count == 0 : Action { label: @tr("Show folder in other pane"); chosen => { root.command(26); } }
-            if root.count == 1 && !root.file : Action { label: @tr("Open in other pane"); chosen => { root.command(25); } }
-            if root.count == 1 && root.file : Action { label: @tr("Open / preview"); chosen => { root.command(7); } }
-            if root.count == 1 && root.file : Action { label: @tr("Run file…"); chosen => { root.command(13); } }
-            if root.count == 1 : Action { label: root.file ? @tr("File info") : @tr("Folder info"); chosen => { root.command(14); } }
-            if root.count == 1 : Action { label: @tr("Permissions…"); chosen => { root.command(15); } }
-            if !root.transfer-panel || root.count == 0 : Action { label: @tr("Upload from computer"); chosen => { root.command(21); } }
-            if root.transfer-panel : Action {
+            if root.more : Action { label: @tr("‹  Back"); chosen => { root.more = false; view.content-y = 0px; } }
+            if !root.more && (root.can-retry) : Action { label: @tr("Retry remaining transfers…"); chosen => { root.command(41); } }
+            if !root.more && (root.count > 0) : Action { label: @tr("Copy"); chosen => { root.command(36); } }
+            if !root.more && (root.count > 0) : Action { label: @tr("Cut"); chosen => { root.command(37); } }
+            if !root.more && (root.has-clipboard) : Action { label: @tr("Paste"); chosen => { root.command(38); } }
+            if root.more && (root.has-clipboard) : Action { label: @tr("Clear clipboard"); chosen => { root.command(39); } }
+            if !root.more && root.count == 0 : Action { label: root.show-hidden ? @tr("Hide dotfiles") : @tr("Show dotfiles"); chosen => { root.command(40); } }
+            if root.directory-actions : Action { label: @tr("Search subfolders…"); chosen => { root.command(33); } }
+            if root.more && (root.count > 0) : Action { label: @tr("Create archive…"); chosen => { root.command(30); } }
+            if root.more && root.archive : Action { label: @tr("Browse archive…"); chosen => { root.command(46); } }
+            if root.more && root.archive : Action { label: @tr("Extract to folder…"); chosen => { root.command(31); } }
+            if root.more && (root.count == 1 && root.file) : Action { label: @tr("MD5 and SHA-256"); chosen => { root.command(32); } }
+            if root.more && (root.count > 0) : Action { label: @tr("Copy path"); chosen => { root.command(28); } }
+            if root.more && (root.count == 0) : Action { label: @tr("Show folder in other pane"); chosen => { root.command(26); } }
+            if root.more && (root.count == 1 && !root.file) : Action { label: @tr("Open in other pane"); chosen => { root.command(25); } }
+            if !root.more && (root.count == 1 && root.file) : Action { label: @tr("Open / preview"); chosen => { root.command(7); } }
+            if !root.more && root.runnable : Action { label: @tr("Run file…"); chosen => { root.command(13); } }
+            if !root.more && (root.count == 1) : Action { label: root.file ? @tr("File info") : @tr("Folder info"); chosen => { root.command(14); } }
+            if root.more && (root.count == 1) : Action { label: @tr("Create symbolic link…"); chosen => { root.command(42); } }
+            if root.more && (root.count > 0) : Action { label: @tr("Permissions…"); chosen => { root.command(15); } }
+            if root.directory-actions && (!root.transfer-panel || root.count == 0) : Action { label: @tr("Upload from computer"); chosen => { root.command(21); } }
+            if root.more && root.transfer-panel : Action {
                 label: root.count > 0 ? @tr("Drag to desktop…") : @tr("Drop from desktop…");
                 chosen => { root.command(root.count > 0 ? 20 : 29); }
             }
-            Action { label: @tr("New file"); chosen => { root.command(1); } }
-            Action { label: @tr("New folder"); chosen => { root.command(2); } }
-            if root.count == 1 : Action { label: @tr("Rename"); chosen => { root.command(3); } }
-            if root.count > 0 : Action { label: @tr("Copy to other pane"); chosen => { root.command(5); } }
-            if root.count > 0 : Action { label: @tr("Download to computer"); chosen => { root.command(19); } }
-            if root.count > 0 : Action { label: @tr("Move to other pane"); chosen => { root.command(6); } }
+            if root.directory-actions : Action { label: @tr("New file"); chosen => { root.command(1); } }
+            if root.directory-actions : Action { label: @tr("New folder"); chosen => { root.command(2); } }
+            if !root.more && (root.count == 1) : Action { label: @tr("Rename"); chosen => { root.command(3); } }
+            if root.more && (root.count > 0) : Action { label: @tr("Copy to other pane"); chosen => { root.command(5); } }
+            if !root.more && (root.count > 0) : Action { label: @tr("Download to computer"); chosen => { root.command(19); } }
+            if root.more && (root.count > 0) : Action { label: @tr("Move to other pane"); chosen => { root.command(6); } }
+            if root.directory-actions : Action { label: @tr("Select all"); chosen => { root.command(8); } }
+            if root.more : Action { label: @tr("Invert selection"); chosen => { root.command(22); } }
+            if root.more && (root.count == 1 && root.file) : Action { label: @tr("Select same extension"); chosen => { root.command(27); } }
+            if root.more && (root.count == 0) : Action { label: @tr("Select files only"); chosen => { root.command(23); } }
+            if root.more && (root.count == 0) : Action { label: @tr("Select folders only"); chosen => { root.command(24); } }
+            if root.more && (root.count > 0) : Action { label: @tr("Clear selection"); chosen => { root.command(9); } }
+            if !root.more && (root.count > 0) : Action { label: @tr("Move to trash") + "  (" + root.count + ")"; danger: true; chosen => { root.command(4); } }
+            if root.more : Action { label: @tr("Transfer queue…"); chosen => { root.command(47); } }
+            if root.more : Action { label: @tr("All trash…"); chosen => { root.command(48); } }
+            if root.more : Action { label: @tr("Trash in this folder…"); chosen => { root.command(43); } }
             Rectangle { height: 1px; background: Scheme.line; }
-            Action { label: @tr("Select all"); chosen => { root.command(8); } }
-            Action { label: @tr("Invert selection"); chosen => { root.command(22); } }
-            if root.count == 1 && root.file : Action { label: @tr("Select same extension"); chosen => { root.command(27); } }
-            if root.count == 0 : Action { label: @tr("Select files only"); chosen => { root.command(23); } }
-            if root.count == 0 : Action { label: @tr("Select folders only"); chosen => { root.command(24); } }
-            if root.count > 0 : Action { label: @tr("Clear selection"); chosen => { root.command(9); } }
-            if root.count > 0 : Action { label: @tr("Delete") + "  (" + root.count + ")"; danger: true; chosen => { root.command(4); } }
+            if !root.more : Action { label: @tr("•••   More"); chosen => { root.more = true; view.content-y = 0px; } }
         }
     }
 }

@@ -70,10 +70,15 @@ inline void mutable_path(const std::string &path) {
     require(path != "/" && path != "/data" && path != "/system" && path != "/sdcard" &&
             path != "/storage" && path != "/vendor", "Protected path");
 }
-inline Json device_call(const std::string &id, const std::string &name, const Json &a) {
+inline std::string screenshot_png(const std::string &id) {
+    auto png=adb::run({"-s",id,"exec-out","screencap","-p"},nullptr,nullptr,25);
+    require(png.starts_with("\x89PNG"),"Screenshot failed");
+    return png;
+}
+inline Json device_call(const std::string &id, const std::string &name, const Json &a,int timeout=0) {
     auto get = [&](const char *k) { return a.at(k).get<std::string>(); };
     auto path = [&](const char *k) { return absolute(get(k)); };
-    auto run = [&](const std::string &s) { return adb::root(id,s); };
+    auto run = [&](const std::string &s) { return adb::run({"-s",id,"shell","-T","su -c "+adb::quote(s)},nullptr,nullptr,timeout); };
     auto change = [&](const std::string &s) { run(s); return "OK"; };
     auto q = adb::quote;
     auto p = a.contains("path") ? path("path") : "";
@@ -223,7 +228,7 @@ inline Json device_call(const std::string &id, const std::string &name, const Js
     }
     if (name=="device_status") return Json{{"device",id},{"status",run("uptime; df -h /data; head -n 3 /proc/meminfo; dumpsys battery")}};
     if (name=="blocks") return run("df -h; cat /proc/partitions");
-    if (name=="net_info") return run("ip addr show; ip route show");
+    if (name=="net_info") return run("ip addr show && ip route show; if command -v ss >/dev/null; then ss -lntu 2>/dev/null || true; fi");
     auto filter=a.value("filter","");
     auto match=filter.empty()?"":" | grep -F -e "+q(filter);
     if (name=="packages") return run(std::string("pm list packages ")+(a.value("third_party_only",false)?"-3 ":"")+
@@ -246,12 +251,14 @@ inline Json device_call(const std::string &id, const std::string &name, const Js
         auto pkg=a.value("package",""), tag=a.value("tag",""), level=a.value("level","");
         std::string cmd="logcat -d -t "+std::to_string(std::clamp(a.value("lines",200),1,5000));
         if (!pkg.empty()) cmd="pid=$(pidof -s "+q(pkg)+") && "+cmd+" --pid=\"$pid\"";
-        if (!tag.empty() || !level.empty()) cmd+=" "+q((tag.empty()?"*":tag)+":"+(level.empty()?"V":level))+" '*:S'";
+        if (!tag.empty() || !level.empty()) {
+            cmd+=" "+q((tag.empty()?"*":tag)+":"+(level.empty()?"V":level));
+            if (!tag.empty() && tag!="*") cmd+=" '*:S'";
+        }
         return run(cmd);
     }
     if (name=="screenshot") {
-        auto png=adb::run({"-s",id,"exec-out","screencap","-p"});
-        require(png.starts_with("\x89PNG"),"Screenshot failed");
+        auto png=screenshot_png(id);
         return httplib::detail::base64_encode(resize_png(png,a.value("scale",1.0),a.value("max_width",1080)));
     }
     throw std::runtime_error("Unsupported device action");

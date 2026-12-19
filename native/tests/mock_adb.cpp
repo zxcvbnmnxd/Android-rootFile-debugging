@@ -53,6 +53,12 @@ int main(int argc, char **argv) {
     if (argc == 6 && argv[1] == "-s"sv && argv[2] == "ci-phone"sv &&
         argv[3] == "shell"sv && argv[4] == "-T"sv && "su -c "sv == std::string_view(argv[5]).substr(0, 6)) {
         std::string_view command(argv[5]);
+        if (command.find("pm list packages")!=command.npos) { std::cout<<"package:com.demo.camera\npackage:com.demo.notes\n"; return 0; }
+        if (command.find("dumpsys package")!=command.npos) { std::cout<<"versionName=1.0"; return 0; }
+        if (command.find("ps -A")!=command.npos) { std::cout<<"  91 system 1234 1.0 com.demo.notes\n"; return 0; }
+        if (command.find("logcat -d")!=command.npos) { std::cout<<"I demo: ready\n"; return 0; }
+        if (command.find("ip addr show")!=command.npos) { std::cout<<"1: lo: 127.0.0.1"; return 0; }
+        if (command.find("/proc/partitions")!=command.npos) { std::cout<<"major minor blocks name"; return 0; }
         if (command.find("%a|%A")!=command.npos) {
             std::cout<<"755|-rwxr-xr-x|0|0|root|root|5|2026-01-01 12:00|regular file|1\n";
             return 0;
