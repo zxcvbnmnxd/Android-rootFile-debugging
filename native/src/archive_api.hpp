@@ -69,7 +69,7 @@ inline std::vector<std::string> read(const fs::path &src,const fs::path &dest,co
         if (rel.has_root_path() || call<const char*>("archive_entry_hardlink",entry))
             throw std::runtime_error("unsafe archive");
         auto target=dest;
-        for (auto &part:rel) if (!part.empty() && part!=".") {
+        for (const auto &part:rel) if (!part.empty() && part!=".") {
             auto next=target/part;
             if (fs::is_directory(fs::symlink_status(next)) && part!="..") target=next;
             else target=local_child(target,bytes(part));
