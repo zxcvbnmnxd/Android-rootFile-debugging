@@ -1,6 +1,6 @@
 # Dny Manager 3.1.0 · C++ 正式版
 
-升级前请阅读[从 2.0 迁移到 3.0](MIGRATION.md)。
+升级前请阅读[从 2.0 或 3.0 升级到 3.1](MIGRATION.md)。
 
 当前分支保留 Python 2.0 版。C++20 版独立构建，界面使用 Slint 1.19 的 Material 标准组件、定制目录列表和明暗配色。两栏通过 ADB 和 `su` 浏览同一台已授权的 Root 手机。左栏从 `/sdcard` 开始，右栏从 `/data` 开始。
 

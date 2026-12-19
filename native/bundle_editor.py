@@ -2,7 +2,6 @@
 import argparse
 import hashlib
 import platform
-import plistlib
 import shutil
 import subprocess
 import sys
@@ -27,10 +26,17 @@ def stage_mac(archive, temp, root):
         root.mkdir()
         dest = root / "Lite XL.app"
         subprocess.run(["ditto", app, dest], check=True)
-        info = plistlib.loads((dest / "Contents/Info.plist").read_bytes())
-        binary = dest / "Contents/MacOS" / info["CFBundleExecutable"]
-        if not binary.is_file():
-            raise RuntimeError("missing macOS executable")
+        # Some upstream bundles use a plist syntax Python cannot parse.
+        binaries = dest / "Contents/MacOS"
+        candidates = [f for f in binaries.iterdir() if f.is_file() and f.stat().st_mode & 0o111]
+        if len(candidates) == 1:
+            binary = candidates[0]
+        else:
+            name = subprocess.check_output(["plutil", "-extract", "CFBundleExecutable", "raw",
+                                            dest / "Contents/Info.plist"], text=True).strip()
+            binary = binaries / name
+            if binary not in candidates:
+                raise RuntimeError("missing macOS executable")
         (root / "launcher").symlink_to(binary.relative_to(root))
     finally:
         subprocess.run(["hdiutil", "detach", mount], check=True)
