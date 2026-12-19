@@ -9,7 +9,7 @@ export struct Token { value: string, style: int }
 export struct Bookmark { device: string, first: bool, collapsed: bool, path: string, category: string, note: string }
 
 export component App inherits Window {
-    title: "Dny Manager 3.0 · " + @tr("Beta");
+    title: "Dny Manager 3.0.0";
     icon: @image-url("../../img/dfy.jpg");
     preferred-width: 1100px;
     preferred-height: 730px;
@@ -921,7 +921,7 @@ export component App inherits Window {
                             height: 56px;
                             spacing: 16px;
                             Image { source: @image-url("../../img/dfy.jpg"); width: 56px; }
-                            Title { text: "Dny Manager 3.0  ·  " + @tr("Beta"); horizontal-stretch: 1; }
+                            Title { text: "Dny Manager 3.0.0"; horizontal-stretch: 1; }
                         }
                         if root.page == 4 : Hint { text: "C++20   /   Slint   /   Material Design 3"; }
                         if root.page == 3 || root.page == 4 : Rectangle { vertical-stretch: 1; }

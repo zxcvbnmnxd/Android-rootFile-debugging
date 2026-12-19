@@ -1,8 +1,8 @@
-# Dny 3.0 测试版更新日志
+# Dny 3.0.0 正式版更新日志
 
 ## 2026-12-19
 
-本次更新基于 `dev/v3-cpp` 分支的上一版测试构建。首次从 2.0 升级请先阅读[迁移指南](MIGRATION.md)。
+Dny 3.0 使用 C++20 和 Slint 重构，提供 Windows x64、Linux x64 和 macOS Apple Silicon 预编译包，内含桌面程序和独立 MCP 服务。首次从 2.0 升级请先阅读[迁移指南](MIGRATION.md)。
 
 ### 文件与传输
 

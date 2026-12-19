@@ -157,10 +157,6 @@ msgid "Dark theme"
 msgstr "深色主题"
 
 msgctxt "App"
-msgid "Beta"
-msgstr "测试版"
-
-msgctxt "App"
 msgid "No recent folders"
 msgstr "暂无目录历史"
 

@@ -1,10 +1,10 @@
-# Dny 管理器 3.0 测试版
+# Dny 管理器 3.0.0 正式版
 
-[查看测试版更新日志](native/CHANGELOG.md)
+[查看更新日志](native/CHANGELOG.md)
 
-本分支提供 C++20 + Slint 桌面测试版，支持 Windows x64、Linux x64 和 macOS Apple Silicon。使用预编译包时无需安装 Python。首次升级请保留 2.0，并在连接手机前准备好旧书签。
+Dny 3.0 使用 C++20 和 Slint 重构桌面端，支持 Windows x64、Linux x64 和 macOS Apple Silicon。使用预编译包时无需安装 Python。首次升级请保留 2.0，并在连接手机前准备好旧书签。
 
-**[从 2.0 迁移到 3.0](native/MIGRATION.md)** · [测试版使用与构建说明](native/README.md) · [下载测试构建](https://github.com/zxcvbnmnxd/Android-rootFile-debugging/actions/workflows/native.yml?query=branch%3Adev%2Fv3-cpp)
+**[从 2.0 迁移到 3.0](native/MIGRATION.md)** · [使用与构建说明](native/README.md) · [下载正式版](https://github.com/zxcvbnmnxd/Android-rootFile-debugging/releases/tag/v3.0.0)
 
 ## 2.0 旧版使用说明
 

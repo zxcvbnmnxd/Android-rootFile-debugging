@@ -2,6 +2,7 @@ name: Native desktop
 on:
   push:
     branches: [dev/v3-cpp, main]
+    tags: ['v3.0.0']
   pull_request:
     branches: [dev/v3-cpp, main]
   workflow_dispatch:
@@ -83,33 +84,69 @@ jobs:
           display=()
           if [[ "$RUNNER_OS" == Linux ]]; then display=(xvfb-run -a); fi
           "${display[@]}" ctest --test-dir build/ci -C Release --output-on-failure --timeout 45
-      - name: Package desktop beta and check runtime
+      - name: Package desktop and check runtime
         shell: bash
         run: |
           cmake --install build/ci --config Release --prefix package
           test -s package/MIGRATION.md
+          test -s package/CHANGELOG.md
           if [[ -d "$SLINT_ROOT/licenses" ]]; then cp -R "$SLINT_ROOT/licenses" package/; fi
           case "$RUNNER_OS" in
             Windows)
               cp build/ci/Release/slint_cpp.dll package/
               ./package/dny.exe --smoke-test
-              (cd package && cmake -E tar cf ../dny-3.0-beta-windows-x64.zip --format=zip .)
+              (cd package && cmake -E tar cf ../dny-3.0.0-windows-x64.zip --format=zip .)
               ;;
             Linux)
               cp -L "$SLINT_ROOT"/lib/libslint_cpp.so* package/
               xvfb-run -a ./package/dny --smoke-test
-              tar czf dny-3.0-beta-linux-x64.tar.gz -C package .
+              tar czf dny-3.0.0-linux-x64.tar.gz -C package .
               ;;
             macOS)
               cp build/ci/libslint_cpp.dylib package/
               codesign --force --sign - package/dny
               ./package/dny --smoke-test
-              tar czf dny-3.0-beta-macos-arm64.tar.gz -C package .
+              tar czf dny-3.0.0-macos-arm64.tar.gz -C package .
               ;;
           esac
       - uses: actions/upload-artifact@v4
         with:
-          name: dny-3.0-beta-${{ matrix.platform }}
-          path: dny-3.0-beta-${{ matrix.platform }}.*
+          name: dny-3.0.0-${{ matrix.platform }}
+          path: dny-3.0.0-${{ matrix.platform }}.*
           if-no-files-found: error
           retention-days: 14
+
+  publish:
+    name: Publish Dny 3.0.0
+    if: github.event_name == 'push' && github.ref == 'refs/tags/v3.0.0'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: dny-3.0.0-*
+          path: release
+          merge-multiple: true
+      - name: Verify packages and publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd release
+          files=(dny-3.0.0-windows-x64.zip dny-3.0.0-linux-x64.tar.gz dny-3.0.0-macos-arm64.tar.gz)
+          unzip -tq "${files[0]}"
+          for package in "${files[@]:1}"; do tar -tzf "$package" >/dev/null; done
+          sha256sum "${files[@]}" > SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" --verify-tag --draft \
+            --title "Dny Manager 3.0.0 正式版" --notes-file ../native/RELEASE.md \
+            "${files[@]}" SHA256SUMS.txt
+          gh release download "$GITHUB_REF_NAME" --dir verify
+          (cd verify && cmp ../SHA256SUMS.txt SHA256SUMS.txt && sha256sum -c SHA256SUMS.txt)
+          gh release edit "$GITHUB_REF_NAME" --draft=false --latest
