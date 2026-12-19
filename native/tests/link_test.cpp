@@ -2,9 +2,31 @@
 #include <iostream>
 #include <random>
 using namespace link_manager;
-int main() {
+int main(int argc, char **argv) {
     namespace fs=std::filesystem;
     auto file=fs::temp_directory_path()/("dny-test-"+std::to_string(std::random_device{}()));
+    if (argc==2 && std::string_view(argv[1])=="--live") {
+        // Exercise both discovery paths without disconnecting a real USB device.
+        for (bool networkOnly : {false,true}) {
+            Link live(file,[&](std::vector<std::string> args) {
+                auto output=adb::run(args);
+                if (!networkOnly || args.front()!="devices") return output;
+                std::istringstream rows(output);
+                std::string filtered,line;
+                while (std::getline(rows,line))
+                    if (line.find(':')!=line.npos) filtered+=line+"\n";
+                return filtered;
+            });
+            auto r=live.update("");
+            if (r.selected.empty() || usb(r.selected)==networkOnly) return 20;
+            for (auto path : {"/sdcard/", "/data/"}) {
+                auto names=adb::run({"-s",r.selected,"shell","su -c 'ls -1 "+std::string(path)+"'"});
+                if (names.empty() || names.find("denied")!=names.npos) return 21;
+                std::cout<<(networkOnly?"LAN":"USB")<<" "<<path<<" entries "<<std::count(names.begin(),names.end(),'\n')<<"\n";
+            }
+        }
+        return 0;
+    }
     bool wired=true, online=false, same=true, match=true;
     int tcp=0, restored=0;
     const std::string dest="192.168.1.8:5555";
@@ -21,6 +43,19 @@ int main() {
         if (cmd=="getprop service.adb.tcp.port") return tcp?"5555":"-1";
         throw std::runtime_error(cmd);
     };
+    {
+        std::string list="offline1 offline\nunauthorized1 unauthorized\n";
+        Link startup(file,[&](std::vector<std::string> args) {
+            if (args.front()=="devices") return list;
+            return mock(args);
+        });
+        if (!startup.update("").selected.empty()) return 14;
+        list+=dest+" device\n192.168.1.9:5555 device\nusb123 device\n";
+        if (startup.update("").selected!="usb123") return 15;
+        if (startup.update(dest).selected!=dest || startup.update(dest).selected!=dest) return 16;
+        list=dest+" device\n192.168.1.9:5555 device\n";
+        if (startup.update("").selected!=dest || tcp || online) return 17;
+    }
     Link link(file,mock);
     if (lan("8.8.8.8") || lan("10.0.0.1.") || lan("10.0.0.256") || !lan("172.31.2.1")) return 1;
     if (link.update("usb123",Remember).notice!=NeedTrust || tcp || online) return 2;

@@ -195,6 +195,13 @@ public:
                 throw Waiting;
             }
             restoring.clear();
+            // Only choose on initial discovery, never redirect a running session.
+            if (action==Poll && current.empty()) {
+                for (const auto &id:r.devices) if (usb(id)) {
+                    if (current.empty()) current=id;
+                    if (!profile.cable.empty() && digest(id)==profile.cable) { current=id; break; }
+                }
+            }
             if (r.has(current) && (current!=peer || action!=Poll)) r.selected=current;
             if (!current.empty() && current!=peer && current!=cable) {
                 peer.clear(); identity.clear(); cable=usb(current)?current:"";
@@ -227,7 +234,7 @@ public:
                 } else enable(r,current,ip,port,action==Remember,false);
                 if (action!=Remember) forget();
             } else {
-                if (!profile.cable.empty() && (current.empty() || current==peer || digest(current)==profile.cable)) {
+                if (!profile.cable.empty() && (current.empty() || (current==peer && identity==profile.identity) || digest(current)==profile.cable)) {
                     for (auto &id : r.devices) if (usb(id) && digest(id)==profile.cable) { cable=id; break; }
                     if (r.has(cable)) {
                         r.selected.clear();
@@ -244,7 +251,7 @@ public:
                             identify(id)==profile.identity && wifi(id)==profile.wifi) {
                             peer=id; identity=profile.identity; break;
                         }
-                        if (peer.empty()) throw Waiting;
+                        if (peer.empty() && r.devices.empty()) throw Waiting;
                     }
                 }
                 if (!peer.empty() && r.notice!=Ready) {
@@ -255,14 +262,18 @@ public:
                         connect(r,peer,identity);
                     }
                     if (identify(peer)!=identity) throw Mismatch;
-                    if (!profile.wifi.empty() && wifi(peer)!=profile.wifi) {
+                    if (identity==profile.identity && !profile.wifi.empty() && wifi(peer)!=profile.wifi) {
                         run({"-s",peer,"usb"}); throw Changed;
                     }
                     r.selected=peer;
                     r.notice=Connected;
                     if (r.has(cable) && identify(cable)==identity) { r.selected=cable; r.notice=Ready; }
                 } else if (r.selected.empty() && current.empty()) {
-                    if (r.devices.size()==1) r.selected=r.devices.front();
+                    auto network=std::find_if(r.devices.begin(),r.devices.end(),[](const auto &id){
+                        return id.find(':')!=id.npos || id.find("_adb-tls-connect.")!=id.npos;
+                    });
+                    if (network!=r.devices.end()) r.selected=*network;
+                    else if (r.devices.size()==1) r.selected=r.devices.front();
                     else if (r.devices.size()>1) r.notice=Multiple;
                 }
                 if (r.notice==Idle && !r.selected.empty()) {

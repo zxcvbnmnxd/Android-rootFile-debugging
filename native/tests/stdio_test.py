@@ -26,6 +26,7 @@ def run(messages, *options):
 
 info = request("tools/call", name="device_info")
 with tempfile.TemporaryDirectory() as tmp:
+    env.update(LOCALAPPDATA=tmp, XDG_CONFIG_HOME=tmp, HOME=tmp)
     path = Path(tmp) / "test.txt"
     path.write_text("local")
     nested = Path(tmp) / "sub"
@@ -38,6 +39,17 @@ with tempfile.TemporaryDirectory() as tmp:
                 request("tools/call", name="upload_files", arguments=batch),
                 request("tools/call", name="upload_files", arguments=dict(batch, overwrite=True)),
                 request("tools/call", name="ui_panels"), request("ping")])
+    base = Path(tmp) / ("Library/Application Support/DnyManager" if sys.platform=="darwin" else "DnyManager")
+    policy = base/"mcp-disabled.json"
+    policy.write_text('["device_info"]')
+    deny = run([request("tools/list"), info])
+    assert not any(t["name"]=="device_info" for t in deny[0]["result"]["tools"])
+    assert deny[1]["result"]["isError"]
+    logs=" ".join(p.read_text() for p in (base/"mcp-log").glob("*.log"))
+    assert "device_info  denied" in logs and "upload_files  ok" in logs and "test.txt" not in logs
+    policy.write_text("broken")
+    assert not run([request("tools/list")])[0]["result"]["tools"]
+    policy.write_text("[]")
     assert len(rows) == 7
     assert rows[0]["result"]["protocolVersion"] == "2025-06-18"
     names = {t["name"] for t in rows[1]["result"]["tools"]}
@@ -45,7 +57,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert "ci-phone" in rows[2]["result"]["content"][0]["text"]
     assert rows[3]["result"]["isError"] and not rows[4]["result"]["isError"], rows[3:5]
     assert rows[5]["result"]["isError"] and rows[6]["result"] == {}
-env["DNY_MOCK_MULTI"] = "1"
-assert run([info])[0]["result"]["isError"]
-assert not run([info], "--serial", "ci-phone")[0]["result"]["isError"]
+    env["DNY_MOCK_MULTI"] = "1"
+    assert run([info])[0]["result"]["isError"]
+    assert not run([info], "--serial", "ci-phone")[0]["result"]["isError"]
 print(f"stdio passed: {len(names)} device tools")

@@ -1,15 +1,43 @@
 import { FileMenu } from "menu.slint";
-import { Palette, ListView } from "std-widgets.slint";
-import { LineEdit, TextEdit, Spinner, Button, Switch, ComboBox } from "themed.slint";
+import { Palette, ListView, ScrollView } from "std-widgets.slint";
+import { LineEdit, TextEdit, Spinner, Button, SegmentedButton, Switch, ComboBox } from "themed.slint";
 import { Transport, Scheme, IconAction, Destination, Sheet, Hint, Title, Badge } from "controls.slint";
 import { Pane, Entry } from "pane.slint";
 export { Entry }
 
+export struct AccessRow { name:string, note:string, allowed:bool }
+export struct TrashRow { path:string, size:string, folder:bool }
 export struct Token { value: string, style: int }
-export struct Bookmark { device: string, first: bool, collapsed: bool, path: string, category: string, note: string }
+export struct Bookmark { group-id: int, device: string, first: bool, collapsed: bool, path: string, category: string, note: string }
+
+component GroupCard inherits Rectangle {
+    in property <string> heading;
+    background: Scheme.background;
+    border-radius: 18px;
+    height: body.preferred-height;
+    body := VerticalLayout {
+        padding: 14px; spacing: 8px;
+        Title { text: root.heading; font-size: 14px; color: Scheme.primary; height: 20px; }
+        @children
+    }
+}
+
+component InfoRow inherits HorizontalLayout {
+    in property <string> name;
+    in property <string> value;
+    callback copy();
+    spacing: 8px;
+    min-height: 36px;
+    Hint { width: 104px; text: root.name; }
+    Hint { horizontal-stretch: 1; color: Scheme.ink; text: root.value; wrap: char-wrap; }
+    IconAction {
+        glyph: @image-url("icons/copy.svg"); caption: @tr("Copy") + " · " + root.name;
+        invoked => { root.copy(); }
+    }
+}
 
 export component App inherits Window {
-    title: "Dny Manager 3.0.0";
+    title: "Dny Manager 3.1.0";
     icon: @image-url("../../img/dfy.jpg");
     preferred-width: 1100px;
     preferred-height: 730px;
@@ -17,7 +45,17 @@ export component App inherits Window {
     min-height: 480px;
     background: Scheme.background;
     in-out property <bool> dark: false;
+    in-out property <bool> use-lite: true;
+    out property <color> editor-accent: Scheme.primary;
+    out property <color> editor-surface: Scheme.surface;
+    out property <color> editor-ink: Scheme.ink;
+    changed use-lite => { root.preferences(); }
     in-out property <int> language: 0;
+    // Widths are shared by role and locale, independent of the label or selection.
+    private property <length> header-action-width: language == 0 ? 106px : 144px;
+    private property <length> pane-action-width: language == 0 ? 88px : 126px;
+    private property <length> tool-action-width: language == 0 ? 86px : 104px;
+    private property <length> package-column: language == 0 ? 114px : 176px;
     in property <[string]> devices;
     pure callback network(string) -> bool;
     in property <bool> left-file <=> first.file-selected;
@@ -45,6 +83,7 @@ export component App inherits Window {
     callback forget-path(int);
     callback annotate(int, string, string);
     private property <int> edit-index: -1;
+    private property <int> edit-group;
     private property <string> category;
     private property <string> note;
     in property <bool> left-back <=> first.can-back;
@@ -124,6 +163,20 @@ export component App inherits Window {
     }
     callback copy-item(bool, int);
     callback confirm(bool);
+    in property <int> delete-count;
+    private property <bool> deleting: operation == 4 || operation == 45;
+    private property <[string]> info-labels: [@tr("Path"), @tr("Type"), @tr("Size"), @tr("Modified"), @tr("Inode"), @tr("Permissions"), @tr("Owner"), @tr("Group")];
+    private property <[string]> info-values: [pending, details[0] == "directory" ? @tr("Folder") :
+        details[0] == "regular file" ? @tr("File") : details[0] == "symbolic link" ? @tr("Symbolic link") : details[0],
+        details[1], details[5], details[6], details[2], details[3], details[4]];
+    pure function info-line(i: int) -> string { return root.info-labels[i] + "  " + root.info-values[i]; }
+    private property <bool> info-copied;
+    function copy-info(value: string) {
+        root.copy-text(value);
+        root.info-copied = true;
+        copied-timer.restart();
+    }
+    copied-timer := Timer { interval: 1500ms; running: false; triggered => { root.info-copied = false; self.stop(); } }
     callback pick(bool, int, int);
     callback command(bool, int);
     callback close-editor();
@@ -238,7 +291,7 @@ export component App inherits Window {
         root.dy = y;
         root.dragging = done ? "" : name;
         if root.desktop-drag && !done && i >= 0 && !root.transferring &&
-            (x <= 4px || x >= root.width - 4px || y <= 4px || y >= root.height - 4px) {
+            (x <= 16px || x >= root.width - 16px || y <= 16px || y >= root.height - 16px) {
             root.dragging = "";
             root.target = 0;
             root.drag-out(left, i);
@@ -258,6 +311,7 @@ export component App inherits Window {
     }
     callback change-language(int);
     callback browse(bool, int);
+    pure callback display-path(string,float) -> string;
     callback choose-device(int);
     function apply-theme() {
         Scheme.dark = root.dark;
@@ -289,15 +343,38 @@ export component App inherits Window {
     in-out property <int> tool-option;
     in-out property <bool> third-party;
     callback query-tool(int,string);
-    callback clear-tool();
+    callback switch-tool(int);
     callback save-capture();
-    changed tool-index => {
-        root.tool-filter = "";
-        root.log-tag = "";
-        root.tool-option = 0;
-        root.clear-tool();
+    changed tool-index => { root.switch-tool(root.tool-index); }
+    in-out property <int> audio-player;
+    in-out property <int> video-player;
+    in-out property <string> audio-path;
+    in-out property <string> video-path;
+    private property <[string]> player-list: [@tr("System default"), "VLC", "mpv", "FFplay", @tr("Custom app")];
+    in property <[AccessRow]> access-rows;
+    in property <int> enabled-count;
+    in property <string> audit;
+    in property <bool> policy-error;
+    in property <string> cache-size;
+    in property <string> bin-size;
+    in property <string> bin-device;
+    in property <[TrashRow]> bin-rows;
+    in property <bool> bin-busy;
+    in property <bool> bin-failed;
+    private property <int> mcp-tab;
+    callback settings-load();
+    callback manage-mcp(int);
+    callback save-players();
+    in property <bool> player-picker;
+    callback browse-player(bool);
+    changed mcp-tab => { if root.mcp-tab == 1 { root.manage-mcp(-1); } }
+    callback restore-entry(int);
+    callback clear-thumbs();
+    changed page => {
+        if root.page != 6 { root.live = false; }
+        if root.page == 3 { root.settings-load(); }
+        if root.page == 7 { root.manage-mcp(-1); }
     }
-    changed page => { if root.page != 6 { root.clear-tool(); } }
     function load-tool() {
         if root.device-index >= 0 && !root.tool-busy {
             root.query-tool(root.tool-index, root.tool-filter);
@@ -308,6 +385,9 @@ export component App inherits Window {
     in property <[string]> groups;
     in-out property <int> group-index;
     callback filter-group(int);
+    callback create-group(string) -> bool;
+    private property <bool> new-group;
+    private property <bool> invalid-group;
     in property <bool> left-saved <=> first.saved;
     in property <bool> right-saved <=> second.saved;
     callback mark(bool);
@@ -440,7 +520,7 @@ export component App inherits Window {
                 Destination {
                     caption: @tr("Settings");
                     glyph: @image-url("icons/settings.svg");
-                    active: root.page == 3;
+                    active: root.page == 3 || root.page == 7;
                     invoked => { root.page = 3; }
                 }
                 Destination {
@@ -466,6 +546,7 @@ export component App inherits Window {
                                 return root.receive-files(true, event.data) ? DragAction.copy : DragAction.none;
                             }
                         }
+                        display-path(path,width-px) => { return root.display-path(path,width-px); }
                         copy-path => { root.copy-text(root.left-path); }
                         heading: root.right-device == "" ? @tr("Left pane") : root.devices[root.device-index];
                         first: true;
@@ -499,6 +580,7 @@ export component App inherits Window {
                                 return root.receive-files(false, event.data) ? DragAction.copy : DragAction.none;
                             }
                         }
+                        display-path(path,width-px) => { return root.display-path(path,width-px); }
                         copy-path => { root.copy-text(root.right-path); }
                         heading: root.right-device == "" ? root.heading : root.right-device;
                         offline: root.device-index < 0;
@@ -533,33 +615,35 @@ export component App inherits Window {
                                 font-size: 26px;
                                 horizontal-stretch: 1;
                                 text: root.page == 5 ? @tr("History") : root.page == 1 ? @tr("Bookmarks") : root.page == 2 ?
-                                    @tr("Devices") : root.page == 6 ? @tr("Device tools") : root.page == 3 ? @tr("Settings") : @tr("About");
+                                    @tr("Devices") : root.page == 6 ? @tr("Device tools") : root.page == 7 ? @tr("MCP access") : root.page == 3 ? @tr("Settings") : @tr("About");
+                            }
+                            if root.page == 7 : Button {
+                                text: @tr("Back to settings"); secondary: true; horizontal-stretch: 0;
+                                clicked => { root.page = 3; }
                             }
                             if root.page == 6 && root.tool-busy : Spinner { width: 24px; height: 24px; }
-                            if root.page == 6 && root.tool-output != "" && root.tool-index != 3 : Button {
+                            if root.page == 6 && root.tool-output != "" && root.tool-index != 3 : Button { width: root.header-action-width;
                                 secondary: true; text: @tr("Copy results");
                                 clicked => { root.copy-text(root.tool-output); }
                             }
-                            if root.page == 6 : Button {
+                            if root.page == 6 : Button { width: root.header-action-width;
                                 enabled: root.device-index >= 0 && !root.tool-busy;
                                 text: root.tool-index == 3 ? @tr("Capture") : root.tool-index == 2 ? @tr("Read logs") : @tr("Query");
                                 clicked => { root.load-tool(); }
                             }
-                            if root.page == 1 && root.groups.length > 1 : ComboBox {
-                                width: 180px;
-                                model: root.groups;
-                                current-index <=> root.group-index;
-                                selected(value) => { root.filter-group(self.current-index); }
-                            }
                             if root.page == 1 || root.page == 5 : Button {
-                                text: root.page == 1 ? @tr("History") : @tr("Bookmarks");
-                                clicked => { root.page = root.page == 1 ? 5 : 1; }
+                                horizontal-stretch: 0;
+                                text: "+  " + @tr("Create group");
+                                enabled: root.device-index >= 0;
+                                clicked => { root.category = ""; root.invalid-group = false; root.new-group = true; }
                             }
                             if root.page == 2 : Button {
+                                width: root.header-action-width;
                                 text: @tr("USB / LAN");
                                 clicked => { root.link-open = true; root.trusted = false; }
                             }
                             if root.page == 2 : Button {
+                                width: root.header-action-width;
                                 text: @tr("Refresh devices");
                                 enabled: !root.left-busy && !root.right-busy && !root.transferring;
                                 clicked => { root.refresh-devices(); }
@@ -568,13 +652,10 @@ export component App inherits Window {
                         Rectangle { height: 1px; background: Scheme.line; }
                         if root.page == 6 : VerticalLayout {
                             spacing: 12px;
-                            HorizontalLayout {
-                                spacing: 6px; height: 40px;
-                                for label[i] in [@tr("Packages"), @tr("Processes"), "Logcat", @tr("Screenshot"), @tr("Network"), @tr("Partitions")] : Button {
-                                    text: label; secondary: root.tool-index != i; enabled: !root.tool-busy;
-                                    horizontal-stretch: 1;
-                                    clicked => { root.tool-index = i; }
-                                }
+                            SegmentedButton {
+                                labels: [@tr("Packages"), @tr("Processes"), "Logcat", @tr("Screenshot"), @tr("Network"), @tr("Partitions")];
+                                current-index <=> root.tool-index;
+                                enabled: !root.tool-busy;
                             }
                             if root.tool-index < 3 : HorizontalLayout {
                                 height: 52px; spacing: 10px;
@@ -585,19 +666,24 @@ export component App inherits Window {
                                         root.tool-index == 1 ? @tr("Process name, PID or user") : @tr("Package (optional)");
                                     accepted => { root.load-tool(); }
                                 }
-                                if root.tool-index == 0 : Hint { text: @tr("Third-party only"); }
                                 if root.tool-index == 0 : Rectangle {
-                                    width: 52px;
+                                    width: root.package-column;
+                                    Hint {
+                                        x: 0px; width: parent.width - 58px; height: parent.height;
+                                        horizontal-alignment: center; text: @tr("Third-party only");
+                                    }
                                     Switch {
-                                        y: (parent.height - self.height)/2;
+                                        x: parent.width - self.width; y: (parent.height - self.height)/2;
                                         accessible-label: @tr("Third-party only");
                                         checked <=> root.third-party;
                                     }
                                 }
                                 if root.tool-index == 1 : ComboBox {
-                                    width: 164px;
-                                    model: [@tr("Memory (RSS)"),"CPU","PID"];
+                                    width: 194px;
+                                    model: [@tr("Memory (RSS)")+" ↓","CPU ↓","PID ↓",@tr("Name")+" ↑",@tr("User")+" ↑",
+                                        @tr("Memory (RSS)")+" ↑","CPU ↑","PID ↑",@tr("Name")+" ↓",@tr("User")+" ↓"];
                                     current-index <=> root.tool-option;
+                                    selected(value) => { root.load-tool(); }
                                 }
                                 if root.tool-index == 2 : LineEdit {
                                     width: 155px; text <=> root.log-tag;
@@ -610,19 +696,19 @@ export component App inherits Window {
                             }
                             if root.admin-status != "" : Hint { text: root.admin-status; overflow: elide; }
                             if root.tool-index == 0 && root.tool-state != 4 : HorizontalLayout {
-                                height: 52px; spacing: 8px;
+                                height: 52px; spacing: 10px;
                                 apk := LineEdit { horizontal-stretch: 1; placeholder-text: @tr("Local APK path"); }
-                                VerticalLayout {
-                                    alignment: center;
-                                    Button { text: @tr("Install APK"); enabled: apk.text != "" && !root.admin-busy; clicked => { root.admin(60,apk.text,self.text); } }
+                                Rectangle {
+                                    width: root.package-column;
+                                    Button { width: parent.width; y: (parent.height - self.height)/2; text: @tr("Install APK"); enabled: apk.text != "" && !root.admin-busy; clicked => { root.admin(60,apk.text,self.text); } }
                                 }
                             }
                             if root.tool-index == 1 || root.tool-index == 2 : HorizontalLayout {
                                 height: 40px; spacing: 8px;
                                 Hint { horizontal-stretch: 1; text: root.tool-index == 1 ? "RSS · MiB  " + (root.rss.length > 0 ? root.rss[root.rss.length - 1] : 0) : @tr("Latest 500 lines"); }
-                                Button { text: root.live ? @tr("Pause") : @tr("Live"); clicked => { root.live = !root.live; } }
-                                if root.tool-index == 2 : Button { text: @tr("Export logs"); enabled: root.tool-output != ""; clicked => { root.admin(66,"Logcat",self.text); } }
-                                if root.tool-index == 1 : Button { text: @tr("End PID"); enabled: root.tool-filter != "" && root.tool-state == 1; clicked => { root.admin(65,root.tool-filter,self.text); } }
+                                Button { width: root.header-action-width; text: root.live ? @tr("Pause") : @tr("Live"); clicked => { root.live = !root.live; } }
+                                if root.tool-index == 2 : Button { width: root.header-action-width; text: @tr("Export logs"); enabled: root.tool-output != ""; clicked => { root.admin(66,"Logcat",self.text); } }
+                                if root.tool-index == 1 : Button { width: root.header-action-width; text: @tr("End PID"); enabled: root.tool-filter != "" && root.tool-state == 1; clicked => { root.admin(65,root.tool-filter,self.text); } }
                             }
                             if root.tool-index == 1 && root.rss.length > 0 : Rectangle {
                                 height: 56px; background: Scheme.background; clip: true;
@@ -637,13 +723,13 @@ export component App inherits Window {
                                     height: 48px; spacing: 8px;
                                     Hint { text: pkg; horizontal-stretch: 1; overflow: elide; }
                                     IconAction { glyph: @image-url("icons/copy.svg"); caption: @tr("Copy package name"); invoked => { root.copy-text(pkg); } }
-                                    Button { secondary: true; text: @tr("Details"); clicked => { root.query-tool(6,pkg); } }
+                                    Button { width: root.tool-action-width; secondary: true; text: @tr("Details"); clicked => { root.query-tool(6,pkg); } }
                                 }
                             }
                             if root.tool-state == 4 : HorizontalLayout {
-                                height: 40px; spacing: 6px;
-                                Button { text: @tr("Back to packages"); secondary: true; clicked => { root.load-tool(); } }
-                                for name[i] in [@tr("Freeze"),@tr("Enable"),@tr("Clear data"),@tr("Uninstall")] : Button {
+                                height: 40px; spacing: 6px; alignment: end;
+                                Button { width: root.language == 0 ? 116px : 156px; text: @tr("Back to packages"); secondary: true; clicked => { root.load-tool(); } }
+                                for name[i] in [@tr("Freeze"),@tr("Enable"),@tr("Clear data"),@tr("Uninstall")] : Button { width: root.tool-action-width;
                                     text: name; enabled: !root.admin-busy; clicked => { root.admin(61+i,root.selected-package,name); }
                                 }
                             }
@@ -663,7 +749,7 @@ export component App inherits Window {
                                 HorizontalLayout {
                                     height: 40px; spacing: 12px;
                                     Hint { text: root.tool-output != "" ? root.tool-output : root.capture.width + " × " + root.capture.height; overflow: elide; horizontal-stretch: 1; }
-                                    Button { text: @tr("Save PNG to Downloads"); clicked => { root.save-capture(); } }
+                                    Button { width: root.language == 0 ? 176px : 210px; text: @tr("Save PNG to Downloads"); clicked => { root.save-capture(); } }
                                 }
                             }
                             if root.tool-state != 1 && root.tool-state != 4 : Hint {
@@ -674,87 +760,119 @@ export component App inherits Window {
                                     root.tool-index == 2 ? @tr("Read a snapshot of the device log.") : @tr("Click Query to read from the selected device.");
                             }
                         }
-                        if root.page == 5 && root.history.length == 0 : Hint { text: @tr("No recent folders"); }
-                        if root.page == 5 : ListView {
-                            for path[i] in root.history : HorizontalLayout {
-                                height: 56px; padding-top: 8px; padding-bottom: 8px; spacing: 12px;
-                                Title { text: path; font-size: 15px; overflow: elide; horizontal-stretch: 1; }
-                                Button { text: @tr("Left pane"); clicked => { root.revisit(i,true); } }
-                                Button { text: @tr("Right pane"); clicked => { root.revisit(i,false); } }
-                                IconAction {
-                                    caption: @tr("Remove from history");
-                                    glyph: @image-url("icons/close.svg");
-                                    invoked => { root.forget-path(i); }
+                        if root.page == 1 || root.page == 5 : HorizontalLayout {
+                            VerticalLayout {
+                                width: 172px; spacing: 8px;
+                                HorizontalLayout {
+                                    Button { width: 160px; text: @tr("History"); secondary: root.page != 5; clicked => { root.page = 5; } }
+                                    Rectangle {}
+                                }
+                                ListView {
+                                    for group[i] in root.groups : Rectangle {
+                                        height: 48px;
+                                        Button {
+                                            x: 0px; y: 0px; width: 160px;
+                                            text: group; truncate-label: true;
+                                            secondary: root.page != 1 || root.group-index != i+1;
+                                            clicked => { root.page = 1; root.filter-group(i+1); }
+                                        }
+                                    }
+                                }
+                                if root.groups.length > 1 : HorizontalLayout {
+                                    Button {
+                                        width: 160px; text: @tr("All groups"); secondary: root.page != 1 || root.group-index != 0;
+                                        clicked => { root.page = 1; root.filter-group(0); }
+                                    }
+                                    Rectangle {}
                                 }
                             }
-                        }
-                        if root.page == 1 && root.bookmarks.length == 0 : Hint {
-                            text: @tr("Use the bookmark icon in either folder to save it here.");
-                        }
-                        if root.page == 1 && root.bookmarks.length > 1 : Hint {
-                            text: @tr("Drag the six dots to reorder or move between groups. Click the arrow to collapse or expand.");
-                            wrap: word-wrap;
-                        }
-                        if root.page == 1 : ListView {
-                            for item[i] in root.bookmarks : HorizontalLayout {
-                                height: 64px;
-                                padding-top: 12px;
-                                padding-bottom: 12px;
-                                spacing: 12px;
-                                Rectangle {
-                                    width: 32px;
-                                    if !item.collapsed : Rectangle {
-                                        border-radius: 12px;
-                                        background: grip.pressed || grip.has-hover ? Scheme.selected : transparent;
-                                        accessible-role: button;
-                                        accessible-label: @tr("Drag to reorder");
-                                        Image {
-                                            width: 22px; height: 22px;
-                                            source: @image-url("icons/grip.svg");
-                                            colorize: grip.has-hover || grip.pressed ? Scheme.primary : Scheme.muted;
+                            Rectangle { width: 25px; Rectangle { x: 6px; width: 1px; background: Scheme.line; } }
+                            VerticalLayout {
+                                horizontal-stretch: 1; spacing: 8px;
+                                if root.page == 5 && root.history.length == 0 : Hint { text: @tr("No recent folders"); }
+                                if root.page == 5 : ListView {
+                                    for path[i] in root.history : HorizontalLayout {
+                                        height: 56px; padding-top: 8px; padding-bottom: 8px; spacing: 12px;
+                                        Title { text: path; font-size: 15px; overflow: elide; horizontal-stretch: 1; }
+                                        Button { horizontal-stretch: 0; text: @tr("Left pane"); clicked => { root.revisit(i,true); } }
+                                        Button { horizontal-stretch: 0; text: @tr("Right pane"); clicked => { root.revisit(i,false); } }
+                                        IconAction {
+                                            height: 40px; caption: @tr("Remove from history");
+                                            glyph: @image-url("icons/close.svg");
+                                            invoked => { root.forget-path(i); }
                                         }
-                                        grip := TouchArea {
-                                            mouse-cursor: self.pressed ? MouseCursor.grabbing : MouseCursor.grab;
-                                            pointer-event(e) => {
-                                                if e.kind == PointerEventKind.up && e.button == PointerEventButton.left {
-                                                    root.reorder(i, round((self.mouse-y - self.pressed-y)/64px));
+                                    }
+                                }
+                                if root.page == 1 && root.bookmarks.length == 0 : Hint {
+                                    text: root.group-index <= 1 ? @tr("Bookmark a folder to save it in Default.") : @tr("Edit a bookmark in Default to move it here.");
+                                    wrap: word-wrap;
+                                }
+                                if root.page == 1 && root.group-index == 0 && root.bookmarks.length > 1 : Hint {
+                                    text: @tr("Drag the six dots to reorder or move between groups. Click the arrow to collapse or expand.");
+                                    wrap: word-wrap;
+                                }
+                                if root.page == 1 : ListView {
+                                    for item[i] in root.bookmarks : HorizontalLayout {
+                                        height: 64px;
+                                        padding-top: 12px;
+                                        padding-bottom: 12px;
+                                        spacing: 12px;
+                                        Rectangle {
+                                            width: 32px;
+                                            if !item.collapsed : Rectangle {
+                                                border-radius: 12px;
+                                                background: grip.pressed || grip.has-hover ? Scheme.selected : transparent;
+                                                accessible-role: button;
+                                                accessible-label: @tr("Drag to reorder");
+                                                Image {
+                                                    width: 22px; height: 22px;
+                                                    source: @image-url("icons/grip.svg");
+                                                    colorize: grip.has-hover || grip.pressed ? Scheme.primary : Scheme.muted;
+                                                }
+                                                grip := TouchArea {
+                                                    mouse-cursor: self.pressed ? MouseCursor.grabbing : MouseCursor.grab;
+                                                    pointer-event(e) => {
+                                                        if e.kind == PointerEventKind.up && e.button == PointerEventButton.left {
+                                                            root.reorder(i, round((self.mouse-y - self.pressed-y)/64px));
+                                                        }
+                                                    }
                                                 }
                                             }
                                         }
+                                        Rectangle {
+                                            width: root.group-index == 0 ? 26px : 0px;
+                                            if item.first && root.group-index == 0 : IconAction {
+                                                width: 26px; height: 32px;
+                                                caption: item.collapsed ? @tr("Expand group") : @tr("Collapse group");
+                                                glyph: item.collapsed ? @image-url("icons/next.svg") : @image-url("icons/down.svg");
+                                                invoked => { root.fold(i); }
+                                            }
+                                        }
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            Title { text: item.collapsed ? (item.category == "" ? @tr("Default") : item.category) : item.path; overflow: elide; font-size: 15px; }
+                                            if !item.collapsed : Hint { text: (item.category == "" ? @tr("Default") : item.category) + "   " + item.device + "   " + item.note; overflow: elide; }
+                                        }
+                                        if !item.collapsed : Button { horizontal-stretch: 0;
+                                            text: @tr("Edit");
+                                            clicked => { root.edit-group = item.group-id; root.category = item.category; root.note = item.note; root.edit-index = i; }
+                                        }
+                                        if !item.collapsed : Button { horizontal-stretch: 0;
+                                            text: @tr("Left pane");
+                                            enabled: !root.transferring && !root.left-busy && !root.right-busy;
+                                            clicked => { root.open-bookmark(i, true); }
+                                        }
+                                        if !item.collapsed : Button { horizontal-stretch: 0;
+                                            text: @tr("Right pane");
+                                            enabled: !root.transferring && !root.left-busy && !root.right-busy;
+                                            clicked => { root.open-bookmark(i, false); }
+                                        }
+                                        if !item.collapsed : IconAction {
+                                            height: 40px; caption: @tr("Remove bookmark");
+                                            glyph: @image-url("icons/close.svg");
+                                            invoked => { root.remove-bookmark(i); }
+                                        }
                                     }
-                                }
-                                Rectangle {
-                                    width: 26px;
-                                    if item.first : IconAction {
-                                        width: 26px; height: 32px;
-                                        caption: item.collapsed ? @tr("Expand group") : @tr("Collapse group");
-                                        glyph: item.collapsed ? @image-url("icons/next.svg") : @image-url("icons/down.svg");
-                                        invoked => { root.fold(i); }
-                                    }
-                                }
-                                VerticalLayout {
-                                    horizontal-stretch: 1;
-                                    Title { text: item.collapsed ? (item.category == "" ? @tr("Default") : item.category) : item.path; overflow: elide; font-size: 15px; }
-                                    if !item.collapsed : Hint { text: (item.category == "" ? @tr("Default") : item.category) + "   " + item.device + "   " + item.note; overflow: elide; }
-                                }
-                                if !item.collapsed : Button {
-                                    text: @tr("Edit");
-                                    clicked => { root.category = item.category; root.note = item.note; root.edit-index = i; }
-                                }
-                                if !item.collapsed : Button {
-                                    text: @tr("Left pane");
-                                    enabled: !root.transferring && !root.left-busy && !root.right-busy;
-                                    clicked => { root.open-bookmark(i, true); }
-                                }
-                                if !item.collapsed : Button {
-                                    text: @tr("Right pane");
-                                    enabled: !root.transferring && !root.left-busy && !root.right-busy;
-                                    clicked => { root.open-bookmark(i, false); }
-                                }
-                                if !item.collapsed : IconAction {
-                                    caption: @tr("Remove bookmark");
-                                    glyph: @image-url("icons/close.svg");
-                                    invoked => { root.remove-bookmark(i); }
                                 }
                             }
                         }
@@ -779,6 +897,16 @@ export component App inherits Window {
                                             root.mcp-state < 0 ? @tr("Cannot start MCP. Check port 8744.") :
                                             @tr("Stopped. Local clients can change files when enabled.");
                                         wrap: word-wrap;
+                                    }
+                                }
+                                Rectangle {
+                                    width: 16px;
+                                    Rectangle {
+                                        width: 11px; height: 11px; border-radius: 6px;
+                                        x: (parent.width - self.width)/2;
+                                        y: (parent.height - self.height)/2;
+                                        background: root.mcp-state == 2 ? #21b96e :
+                                            root.mcp-state == 1 || root.mcp-state == 3 ? #e6a126 : #e64b51;
                                     }
                                 }
                                 VerticalLayout {
@@ -808,123 +936,259 @@ export component App inherits Window {
                                 }
                                 Title { text: id; horizontal-stretch: 1; overflow: elide; }
                                 Button {
-                                    text: @tr("Right pane");
+                                    width: root.pane-action-width; text: @tr("Right pane");
                                     checked: root.right-device == id || (root.right-device == "" && i == root.device-index);
                                     secondary: true;
                                     enabled: !root.left-busy && !root.right-busy && !root.transferring && root.device-index >= 0;
                                     clicked => { root.assign-right(i); root.page = 0; }
                                 }
                                 Button {
-                                    text: @tr("Left pane");
+                                    width: root.pane-action-width; text: @tr("Left pane");
                                     checked: i == root.device-index;
                                     enabled: !root.left-busy && !root.right-busy && !root.transferring && root.mcp-state <= 0 && i != root.device-index;
                                     clicked => { root.choose-device(i); root.page = 0; }
                                 }
                             }
                         }
-                        if root.page == 3 : HorizontalLayout {
-                            height: 64px;
-                            padding-top: 4px;
-                            padding-bottom: 4px;
-                            spacing: 16px;
-                            VerticalLayout {
-                                alignment: center;
-                                Badge { glyph: @image-url("icons/language.svg"); }
-                            }
-                            Title { text: @tr("Language"); horizontal-stretch: 1; }
-                            ComboBox {
-                                width: 184px;
-                                model: ["简体中文", "English"];
-                                current-index <=> root.language;
-                                selected(value) => { root.change-language(self.current-index); }
-                            }
-                        }
-                        if root.page == 3 : HorizontalLayout {
-                            height: 64px;
-                            padding-top: 12px;
-                            padding-bottom: 12px;
-                            spacing: 16px;
-                            Badge { glyph: @image-url("icons/moon.svg"); }
-                            Title { text: @tr("Dark theme"); horizontal-stretch: 1; }
-                            Switch { checked <=> root.dark; }
-                        }
-                        if root.page == 3 : HorizontalLayout {
-                            height: 60px;
+                        if root.page == 7 : VerticalLayout {
                             spacing: 12px;
-                            Title { text: @tr("Theme color"); horizontal-stretch: 1; }
-                            for tone[i] in Scheme.swatches : Rectangle {
-                                width: 46px;
-                                Rectangle {
-                                    y: 7px; height: 46px;
-                                    border-width: 2px; border-radius: 23px;
-                                    border-color: !root.monet && root.theme == i ? Scheme.primary : swatch.has-hover ? Scheme.muted : transparent;
-                                    Rectangle {
-                                        x: 5px; y: 5px; width: 36px; height: 36px;
-                                        background: tone; border-radius: 18px;
-                                        if !root.monet && root.theme == i : Image {
-                                            x: 6px; y: 6px; width: 24px; height: 24px;
-                                            source: @image-url("icons/check.svg");
+                            SegmentedButton {
+                                labels: [@tr("Tool permissions"), @tr("Call log")];
+                                current-index <=> root.mcp-tab;
+                            }
+                            if root.mcp-tab == 0 : HorizontalLayout {
+                                height: 40px; spacing: 10px;
+                                Hint { horizontal-stretch: 1; wrap: word-wrap;
+                                    text: root.policy-error ? @tr("Cannot read policy. All tools blocked.") :
+                                        root.enabled-count + " / " + root.access-rows.length + "   ·   HTTP + stdio"; }
+                                Button { horizontal-stretch: 0; secondary: true; text: @tr("Block all"); clicked => { root.manage-mcp(-2); } }
+                                Button { horizontal-stretch: 0; text: @tr("Allow all"); clicked => { root.manage-mcp(-3); } }
+                            }
+                            if root.mcp-tab == 0 : ListView {
+                                for row[i] in root.access-rows : HorizontalLayout {
+                                    height: 64px; padding: 6px; spacing: 14px;
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        Title { font-size: 15px; text: row.name; }
+                                        Hint { text: row.note; overflow: elide; }
+                                    }
+                                    VerticalLayout {
+                                        alignment: center;
+                                        Switch { checked: row.allowed; accessible-label: row.name;
+                                            clicked => { root.manage-mcp(i); } }
+                                    }
+                                }
+                            }
+                            if root.mcp-tab == 1 : HorizontalLayout {
+                                height: 40px; spacing: 8px;
+                                Hint { horizontal-stretch: 1; wrap: word-wrap; text: @tr("Last 300 calls. No arguments or file contents."); }
+                                Button { text: @tr("Copy"); secondary: true; horizontal-stretch: 0; clicked => { root.copy-text(root.audit); } }
+                                Button { text: @tr("Refresh"); horizontal-stretch: 0; clicked => { root.manage-mcp(-1); } }
+                            }
+                            if root.mcp-tab == 1 : TextEdit { text: root.audit == "" ? @tr("No calls yet") : root.audit; read-only: true; }
+                        }
+                        if root.page == 3 : settings := ScrollView {
+                            content-width: self.visible-width;
+                            content-height: groups-list.preferred-height;
+                            groups-list := VerticalLayout {
+                                width: settings.visible-width; height: self.preferred-height; spacing: 12px;
+                                GroupCard {
+                                    heading: @tr("Appearance");
+                                    HorizontalLayout {
+                                        height: 40px;
+                                        Title { text: @tr("Language"); font-size: 16px; horizontal-stretch: 1; }
+                                        SegmentedButton {
+                                            width: 260px; labels: ["简体中文", "English"];
+                                            current-index: root.language;
+                                            select(i) => { root.change-language(i); }
+                                        }
+                                    }
+                                    HorizontalLayout {
+                                        height: 40px;
+                                        Title { text: @tr("Dark theme"); font-size: 16px; horizontal-stretch: 1; }
+                                        Switch { checked <=> root.dark; }
+                                    }
+                                    HorizontalLayout {
+                                        height: 40px;
+                                        Title { text: @tr("Color source"); font-size: 16px; horizontal-stretch: 1; }
+                                        SegmentedButton {
+                                            width: 260px; labels: [@tr("Manual"), @tr("Monet")];
+                                            current-index: root.monet ? 1 : 0;
+                                            select(i) => { root.monet = i == 1; }
+                                        }
+                                    }
+                                    if !root.monet : HorizontalLayout {
+                                        height: 60px; spacing: 6px;
+                                        Title { text: @tr("Theme color"); font-size: 16px; horizontal-stretch: 1; }
+                                        for tone[i] in Scheme.swatches : Rectangle {
+                                            width: 46px;
+                                            Rectangle {
+                                                y: 7px; height: 46px;
+                                                border-width: 2px; border-radius: 23px;
+                                                border-color: !root.monet && root.theme == i ? Scheme.primary : swatch.has-hover ? Scheme.muted : transparent;
+                                                Rectangle {
+                                                    x: 5px; y: 5px; width: 36px; height: 36px;
+                                                    background: tone; border-radius: 18px;
+                                                    if !root.monet && root.theme == i : Image {
+                                                        x: 6px; y: 6px; width: 24px; height: 24px;
+                                                        source: @image-url("icons/check.svg");
+                                                    }
+                                                }
+                                            }
+                                            swatch := TouchArea { mouse-cursor: pointer; clicked => { root.monet = false; root.theme = i; } }
+                                        }
+                                    }
+                                    if root.monet : HorizontalLayout {
+                                        height: 40px; spacing: 8px;
+                                        Hint {
+                                            horizontal-stretch: 1; wrap: word-wrap;
+                                            text: root.color-source == 1 ? @tr("Android system colors") :
+                                                root.color-source == 3 ? @tr("Last saved phone colors") : root.color-source == 2 ? @tr("Wallpaper color fallback") :
+                                                root.color-source == 0 ? @tr("Syncing…") : @tr("Colors unavailable. Using saved theme.");
+                                        }
+                                        Button {
+                                            horizontal-stretch: 0; text: @tr("Refresh colors"); enabled: root.color-source != 0 && root.device-index >= 0;
+                                            clicked => { root.sync-colors(); }
                                         }
                                     }
                                 }
-                                swatch := TouchArea { mouse-cursor: pointer; clicked => { root.monet = false; root.theme = i; } }
-                            }
-                        }
-                        if root.page == 3 : HorizontalLayout {
-                            height: 60px; spacing: 14px;
-                            VerticalLayout {
-                                horizontal-stretch: 1;
-                                Title { text: @tr("Dynamic color (Monet)"); }
-                                Hint {
-                                    text: !root.monet ? @tr("Using manual colors") : root.color-source == 1 ? @tr("Android system colors") :
-                                        root.color-source == 3 ? @tr("Last saved phone colors") : root.color-source == 2 ? @tr("Wallpaper color fallback") : root.color-source == 0 ?
-                                        @tr("Syncing…") : @tr("Colors unavailable. Using saved theme.");
+                                GroupCard {
+                                    heading: @tr("Updates");
+                                    HorizontalLayout {
+                                        height: 40px;
+                                        Title { font-size: 16px; horizontal-stretch: 1; text: @tr("Check stable releases at startup"); }
+                                        Switch { checked <=> root.auto-update; }
+                                    }
+                                    HorizontalLayout {
+                                        height: 40px; spacing: 8px;
+                                        Hint { horizontal-stretch: 1; text: root.latest == "-" ? @tr("No newer release") : root.latest == "!" ? @tr("Check failed") : root.latest == "…" || root.latest == "" ? root.latest : @tr("Available") + " " + root.latest; }
+                                        Button { horizontal-stretch: 0; enabled: root.latest != "…" && !root.admin-busy; text: @tr("Check now"); clicked => { root.check-update(); } }
+                                        if root.latest != "" && root.latest != "-" && root.latest != "!" && root.latest != "…" : Button {
+                                            enabled: !root.admin-busy;
+                                            text: root.update-state == 1 ? @tr("Download update") : root.update-state == 2 ? @tr("Install alongside") : @tr("Copy link");
+                                            clicked => { if root.update-state == 1 || root.update-state == 2 { root.admin(66+root.update-state,root.latest,self.text); } else { root.copy-text("https://github.com/zxcvbnmnxd/Android-rootFile-debugging/releases/latest"); } }
+                                        }
+                                    }
+                                    if root.admin-status != "" : HorizontalLayout {
+                                        height: 40px;
+                                        Hint { text: root.admin-status; horizontal-stretch: 1; overflow: elide; }
+                                        Button { horizontal-stretch: 0; text: @tr("Copy"); clicked => { root.copy-text(root.admin-status); } }
+                                    }
+                                }
+                                GroupCard {
+                                    heading: @tr("MCP access");
+                                    HorizontalLayout {
+                                        height: 40px;
+                                        Hint { horizontal-stretch: 1; text: "HTTP + stdio   ·   " + root.enabled-count + " / " + root.access-rows.length; }
+                                        Button { horizontal-stretch: 0; text: @tr("Permissions and log"); clicked => { root.page = 7; } }
+                                    }
+                                }
+                                GroupCard {
+                                    heading: @tr("Trash");
+                                    HorizontalLayout {
+                                        height: 40px; spacing: 12px;
+                                        Title { font-size: 16px; horizontal-stretch: 1; overflow: elide;
+                                            text: root.device-index < 0 ? @tr("Connect a device first") : root.bin-busy ? @tr("Processing") :
+                                                root.bin-failed ? @tr("Could not measure trash") :
+                                                root.bin-size + "   ·   " + root.bin-rows.length + "   ·   " + root.bin-device; }
+                                        Button { horizontal-stretch: 0; text: @tr("Refresh"); secondary: true;
+                                            enabled: !root.bin-busy && root.device-index >= 0; clicked => { root.settings-load(); } }
+                                    }
+                                    if root.bin-rows.length > 0 : ListView {
+                                        height: min(224px,root.bin-rows.length*56px);
+                                        for entry[i] in root.bin-rows : HorizontalLayout {
+                                            height: 56px; padding-top: 8px; padding-bottom: 8px; spacing: 12px;
+                                            VerticalLayout {
+                                                horizontal-stretch: 1;
+                                                Hint { text: entry.path; color: Scheme.ink; overflow: elide; }
+                                                Hint { text: (entry.folder ? @tr("Folder") : @tr("File")) + "   ·   " + entry.size; }
+                                            }
+                                            IconAction { glyph: @image-url("icons/copy.svg"); caption: @tr("Copy path"); invoked => { root.copy-text(entry.path); } }
+                                            Button { horizontal-stretch: 0; text: @tr("Restore"); enabled: !root.transferring && !root.bin-busy;
+                                                clicked => { root.restore-entry(i); } }
+                                        }
+                                    }
+                                    HorizontalLayout {
+                                        height: 40px;
+                                        Title { font-size: 16px; horizontal-stretch: 1; text: @tr("Auto-delete tracked items after 30 days"); }
+                                        Switch { checked <=> root.expire; }
+                                    }
+                                }
+                                GroupCard {
+                                    heading: @tr("Media and previews");
+                                    HorizontalLayout {
+                                        height: 44px;
+                                        Title { font-size: 16px; text: @tr("Audio player"); horizontal-stretch: 1; }
+                                        ComboBox { width: 260px; model: root.player-list; current-index <=> root.audio-player;
+                                            selected(value) => { root.save-players(); } }
+                                    }
+                                    if root.audio-player == 4 : HorizontalLayout {
+                                        height: 52px; spacing: 10px;
+                                        LineEdit { horizontal-stretch: 1; placeholder-text: @tr("Absolute path to player"); text <=> root.audio-path; accepted => { root.save-players(); } }
+                                        if root.player-picker : VerticalLayout {
+                                            alignment: center; horizontal-stretch: 0;
+                                            Button { text: @tr("Browse…"); clicked => { root.browse-player(true); } }
+                                        }
+                                    }
+                                    HorizontalLayout {
+                                        height: 44px;
+                                        Title { font-size: 16px; text: @tr("Video player"); horizontal-stretch: 1; }
+                                        ComboBox { width: 260px; model: root.player-list; current-index <=> root.video-player;
+                                            selected(value) => { root.save-players(); } }
+                                    }
+                                    if root.video-player == 4 : HorizontalLayout {
+                                        height: 52px; spacing: 10px;
+                                        LineEdit { horizontal-stretch: 1; placeholder-text: @tr("Absolute path to player"); text <=> root.video-path; accepted => { root.save-players(); } }
+                                        if root.player-picker : VerticalLayout {
+                                            alignment: center; horizontal-stretch: 0;
+                                            Button { text: @tr("Browse…"); clicked => { root.browse-player(false); } }
+                                        }
+                                    }
+                                    if root.audio-player == 4 || root.video-player == 4 : HorizontalLayout {
+                                        alignment: end; height: 40px;
+                                        Button { text: @tr("Apply"); clicked => { root.save-players(); } }
+                                    }
+                                    HorizontalLayout {
+                                        height: 40px; spacing: 10px;
+                                        Hint { horizontal-stretch: 1; text: @tr("Thumbnail cache") + "   " + root.cache-size + " / 64 MiB"; }
+                                        Button { text: @tr("Clear cache"); secondary: true; horizontal-stretch: 0; clicked => { root.clear-thumbs(); } }
+                                    }
+                                }
+                                GroupCard {
+                                    heading: @tr("Text editor");
+                                    HorizontalLayout {
+                                        height: 40px; spacing: 8px;
+                                        Title { font-size: 16px; horizontal-stretch: 1; text: @tr("Use bundled Lite XL"); }
+                                        Switch { checked <=> root.use-lite; }
+                                    }
+                                    Hint { wrap: word-wrap; text: @tr("Keep Dny open to sync saves. Large files use the read-only preview."); }
+                                }
+                                GroupCard {
+                                    heading: @tr("Keyboard shortcuts");
+                                    Hint { wrap: word-wrap; text: @tr("Ctrl/Cmd · Copy, cut, paste, select all, hidden files, new folder (+ means Shift)"); }
+                                    HorizontalLayout {
+                                        height: 52px; spacing: 8px;
+                                        LineEdit { horizontal-stretch: 1; text <=> root.keys; accepted => { root.apply-keys(); } }
+                                        VerticalLayout {
+                                            alignment: center;
+                                            HorizontalLayout {
+                                                spacing: 8px;
+                                                Button { text: root.key-state < 0 ? @tr("Invalid keys") : @tr("Apply"); clicked => { root.apply-keys(); } }
+                                                Button { text: @tr("Reset"); secondary: true; clicked => { root.keys = "C X V A H +N"; root.apply-keys(); } }
+                                            }
+                                        }
+                                    }
                                 }
                             }
-                            VerticalLayout {
-                                alignment: center;
-                                Button {
-                                    text: @tr("Refresh colors"); enabled: root.monet && root.color-source != 0 && root.device-index >= 0;
-                                    clicked => { root.sync-colors(); }
-                                }
-                            }
-                            VerticalLayout {
-                                alignment: center;
-                                Switch { checked <=> root.monet; }
-                            }
-                        }
-                        if root.page == 3 : HorizontalLayout {
-                            height: 44px; spacing: 10px;
-                            Hint { text: @tr("Check stable releases at startup"); }
-                            Switch { checked <=> root.auto-update; }
-                            Hint { horizontal-stretch: 1; text: root.latest == "-" ? @tr("No newer release") : root.latest == "!" ? @tr("Check failed") : root.latest == "…" || root.latest == "" ? root.latest : @tr("Available") + " " + root.latest; }
-                            Button { enabled: root.latest != "…" && !root.admin-busy; text: @tr("Check now"); clicked => { root.check-update(); } }
-                            if root.latest != "" && root.latest != "-" && root.latest != "!" && root.latest != "…" : Button {
-                                enabled: !root.admin-busy;
-                                text: root.update-state == 1 ? @tr("Download update") : root.update-state == 2 ? @tr("Install alongside") : @tr("Copy link");
-                                clicked => { if root.update-state == 1 || root.update-state == 2 { root.admin(66+root.update-state,root.latest,self.text); } else { root.copy-text("https://github.com/zxcvbnmnxd/Android-rootFile-debugging/releases/latest"); } }
-                            }
-                        }
-                        if root.page == 3 && root.admin-status != "" : HorizontalLayout {
-                            height: 40px;
-                            Hint { text: root.admin-status; horizontal-stretch: 1; overflow: elide; }
-                            Button { text: @tr("Copy"); clicked => { root.copy-text(root.admin-status); } }
-                        }
-                        if root.page == 3 : HorizontalLayout {
-                            height: 56px; spacing: 8px;
-                            Hint { horizontal-stretch: 1; wrap: word-wrap; text: @tr("Ctrl/Cmd · Copy, cut, paste, select all, hidden files, new folder (+ means Shift)"); }
-                            LineEdit { width: 184px; text <=> root.keys; accepted => { root.apply-keys(); } }
-                            Button { text: root.key-state < 0 ? @tr("Invalid keys") : @tr("Apply"); clicked => { root.apply-keys(); } }
-                            Button { text: @tr("Reset"); secondary: true; clicked => { root.keys = "C X V A H +N"; root.apply-keys(); } }
                         }
                         if root.page == 4 : HorizontalLayout {
                             height: 56px;
                             spacing: 16px;
                             Image { source: @image-url("../../img/dfy.jpg"); width: 56px; }
-                            Title { text: "Dny Manager 3.0.0"; horizontal-stretch: 1; }
+                            Title { text: "Dny Manager 3.1.0"; horizontal-stretch: 1; }
                         }
                         if root.page == 4 : Hint { text: "C++20   /   Slint   /   Material Design 3"; }
-                        if root.page == 3 || root.page == 4 : Rectangle { vertical-stretch: 1; }
+                        if root.page == 4 : Rectangle { vertical-stretch: 1; }
                     }
                 }
             }
@@ -978,6 +1242,29 @@ export component App inherits Window {
             }
         }
     }
+    if root.new-group : Rectangle {
+        background: #0006;
+        TouchArea {}
+        Sheet {
+            width: 420px; height: 232px;
+            VerticalLayout {
+                padding: 24px; spacing: 10px;
+                Title { text: @tr("Create group"); }
+                LineEdit { text <=> root.category; placeholder-text: @tr("Group name"); }
+                Hint { text: root.invalid-group ? @tr("Enter a unique, shorter group name.") : ""; }
+                HorizontalLayout {
+                    alignment: end; spacing: 12px;
+                    Button { secondary: true; text: @tr("Cancel"); clicked => { root.new-group = false; } }
+                    Button { text: @tr("Create"); enabled: root.category != "";
+                        clicked => {
+                            if root.create-group(root.category) { root.new-group = false; root.page = 1; }
+                            else { root.invalid-group = true; }
+                        }
+                    }
+                }
+            }
+        }
+    }
     if root.edit-index >= 0 : Rectangle {
         background: #0006;
         TouchArea {}
@@ -986,7 +1273,11 @@ export component App inherits Window {
             VerticalLayout {
                 padding: 24px; spacing: 12px;
                 Title { text: @tr("Edit bookmark"); }
-                LineEdit { text <=> root.category; placeholder-text: @tr("Group"); }
+                ComboBox {
+                    model: root.groups;
+                    current-index <=> root.edit-group; height: 48px;
+                    selected(value) => { root.category = self.current-index == 0 ? "" : value; }
+                }
                 LineEdit { text <=> root.note; placeholder-text: @tr("Note"); }
                 HorizontalLayout {
                     alignment: end; spacing: 12px;
@@ -1198,6 +1489,7 @@ export component App inherits Window {
             color: Scheme.surface;
             horizontal-alignment: center;
             text: root.status == 17 ? root.toast : root.status == 2 ? @tr("Completed") :
+                  root.status == 27 ? @tr("Cannot play media. Check the connection and desktop player.") :
                   root.status == 26 ? @tr("Restore failed. Check for a name conflict.") :
                   root.status == 25 ? @tr("Copy folders between devices without overwriting.") :
                   root.status == 24 ? @tr("Link failed. Check the folder, filesystem and existing names.") :
@@ -1263,7 +1555,7 @@ export component App inherits Window {
         TouchArea {}
         Sheet {
             width: 550px;
-            height: min(root.height - 32px, root.operation == 18 ? 440px :
+            height: min(root.height - 32px, root.operation == 18 ? 610px : root.deleting ? 354px :
                 root.operation == 16 ? 550px : root.listing ? 520px : root.operation == 35 ? 358px :
                 root.operation == 33 || root.operation == 30 || root.operation == 31 ? 450px : root.conflict-dialog || root.tool-input ? 370px :
                 root.operation == 13 ? 302px : root.operation <= 3 ? (root.status == 6 ? 276px : 244px) : 310px);
@@ -1308,7 +1600,16 @@ export component App inherits Window {
                     Button { text: @tr("Next"); enabled: (root.result-page+1)*50 < root.result-total; clicked => { root.result-step(1); } }
                 }
                 if root.operation == 35 : TextEdit { read-only: true; text: root.pending; }
-                if !root.listing && root.operation != 35 : ListView {
+                if root.deleting : Rectangle {
+                    height: 48px; border-radius: 12px;
+                    background: root.operation == 45 ? (Scheme.dark ? #690005 : #ffdad6) : Scheme.selected;
+                    Title {
+                        x: 14px; width: parent.width - 28px; font-size: 15px;
+                        color: root.operation == 45 ? (Scheme.dark ? #ffdad6 : #93000a) : Scheme.on-selected;
+                        text: @tr("Selected items") + "   " + root.delete-count;
+                    }
+                }
+                if !root.listing && root.operation != 35 && root.operation != 18 : ListView {
                     for path in [root.pending] : Hint {
                         text: path;
                         wrap: char-wrap;
@@ -1339,19 +1640,24 @@ export component App inherits Window {
                     Hint { text: root.status == 16 ? @tr("Invalid local path.") : @tr("One absolute path per line"); }
                     TextEdit { text <=> root.filename; height: 104px; }
                 }
-                if root.operation == 18 : VerticalLayout {
-                    spacing: 4px;
-                    for label[i] in [@tr("Type"), @tr("Size"), @tr("Permissions"), @tr("Owner"),
-                        @tr("Group"), @tr("Modified"), @tr("Inode")] : HorizontalLayout {
-                        height: 32px;
-                        Hint { text: label; width: 116px; }
-                        Hint {
-                            text: i == 0 && root.details[i] == "directory" ? @tr("Folder") :
-                                i == 0 && root.details[i] == "regular file" ? @tr("File") :
-                                i == 0 && root.details[i] == "symbolic link" ? @tr("Symbolic link") : root.details[i];
-                            color: Scheme.ink;
-                            overflow: elide;
-                            horizontal-stretch: 1;
+                if root.operation == 18 : properties := ScrollView {
+                    content-width: self.visible-width;
+                    content-height: property-list.preferred-height;
+                    property-list := VerticalLayout {
+                        width: properties.visible-width; height: self.preferred-height; spacing: 12px;
+                        GroupCard {
+                            heading: @tr("Basic information");
+                            for i in [0,1,2,3,4] : InfoRow {
+                                name: root.info-labels[i]; value: root.info-values[i];
+                                copy => { root.copy-info(root.info-values[i]); }
+                            }
+                        }
+                        GroupCard {
+                            heading: @tr("Access and ownership");
+                            for i in [5,6,7] : InfoRow {
+                                name: root.info-labels[i]; value: root.info-values[i];
+                                copy => { root.copy-info(root.info-values[i]); }
+                            }
                         }
                     }
                 }
@@ -1411,7 +1717,11 @@ export component App inherits Window {
                 if root.operation == 63 || root.operation == 64 : Hint {
                     text: @tr("App data will be lost for the current Android user."); color: Scheme.primary;
                 }
-                if root.operation == 4 : Hint { text: @tr("Restore from More → Trash in this folder. Space stays in use."); }
+                if root.operation == 45 : Hint {
+                    color: Scheme.dark ? #ffb4ab : #ba1a1a; wrap: word-wrap;
+                    text: @tr("This removes the selected items from the trash. You cannot undo this.");
+                }
+                if root.operation == 4 : Hint { wrap: word-wrap; text: @tr("Restore from More → Trash in this folder. Space stays in use."); }
                 if root.conflict-dialog && !root.replacing : Hint {
                     text: @tr("Name conflicts") + "  × " + root.conflicts + "   ·   " + @tr("New names shown above");
                     color: Scheme.primary;
@@ -1429,12 +1739,21 @@ export component App inherits Window {
                     if (root.operation == 5 || root.operation == 6 || root.operation == 11 || root.operation == 19) && !root.replacing && !root.conflict-dialog : Button {
                         text: @tr("Queue"); secondary: true; clicked => { root.enqueue(); }
                     }
+                    if root.operation == 18 && root.info-copied : Hint { text: @tr("Copied"); color: Scheme.primary; }
+                    if root.operation == 18 : Button {
+                        text: @tr("Copy all"); secondary: true;
+                        clicked => {
+                            root.copy-info(root.info-line(0) + "\n" + root.info-line(1) + "\n" + root.info-line(2) + "\n" + root.info-line(3)
+                                + "\n" + root.info-line(4) + "\n" + root.info-line(5) + "\n" + root.info-line(6) + "\n" + root.info-line(7));
+                        }
+                    }
                     if root.operation == 35 : Button { secondary: true; text: @tr("Copy"); clicked => { root.copy-text(root.pending); } }
                     if root.operation != 18 && !root.listing && root.operation != 35 : Button { secondary: true; text: @tr("Cancel"); clicked => { root.confirm(false); } }
                     if root.conflict-dialog && !root.replacing : Button {
                         secondary: true; text: @tr("Skip conflicts"); clicked => { root.skip-conflicts(); }
                     }
                     Button {
+                        destructive: root.operation == 45;
                         text: root.conflict-dialog ? (root.replacing ? @tr("Confirm overwrite") : @tr("Keep both")) :
                             root.listing || root.operation == 35 ? @tr("Close") :
                             root.operation == 47 ? @tr("Start queue") : root.operation == 18 ? @tr("Close") : root.operation == 13 ? @tr("Run") : root.operation == 4 ? @tr("Move to trash") : root.operation == 45 ? @tr("Delete permanently") : @tr("Confirm");

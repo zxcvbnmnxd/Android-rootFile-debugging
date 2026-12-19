@@ -86,7 +86,10 @@ export component FileMenu inherits Sheet {
             if root.more : Action { label: @tr("Transfer queue…"); chosen => { root.command(47); } }
             if root.more : Action { label: @tr("All trash…"); chosen => { root.command(48); } }
             if root.more : Action { label: @tr("Trash in this folder…"); chosen => { root.command(43); } }
-            Rectangle { height: 1px; background: Scheme.line; }
+            if !root.more : Rectangle {
+                height: 19px;
+                Rectangle { y: 9px; height: 1px; background: Scheme.line; }
+            }
             if !root.more : Action { label: @tr("•••   More"); chosen => { root.more = true; view.content-y = 0px; } }
         }
     }

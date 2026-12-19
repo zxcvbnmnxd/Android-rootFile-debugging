@@ -189,6 +189,13 @@ inline std::string quote(const std::string &path) {
     return quoted + "'";
 }
 
+// Some su implementations allocate a PTY when stdout is a terminal, even
+// under adb exec-out. Pipe on the Android side so ONLCR never touches the bytes.
+// Callers require an end marker because exec-out does not report exit status.
+inline std::string binary_output(const std::string &command) {
+    return "su -c "+quote(command)+" | cat";
+}
+
 inline std::string root(const std::string &serial, const std::string &command) {
     return run({"-s", serial, "shell", "-T", "su -c " + quote(command)});
 }

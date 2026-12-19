@@ -1,16 +1,20 @@
 # 从 Dny 2.0 迁移到 3.0
 
+## 从 3.0 升级到 3.1
+
+先结束传输并关闭编辑器和 Dny，备份下方配置目录，再将新包完整解压到新目录。启动并连接原手机，检查书签与目录历史。原配置文件保留，新记录写入 devices 子目录，回退前请备份新记录。播放器和 MCP 权限在所有手机之间共享。
+
 建议把新版解压到新目录，保留原来的 2.0 程序、配置和 MCP 客户端配置。两版可以分别启动，但会操作同一台手机上的真实文件。**退回 2.0 无法撤销手机上的覆盖、移动或删除。** 请先备份重要文件。
 
 ## 1. 选包并启动
 
-从 [GitHub Releases](https://github.com/zxcvbnmnxd/Android-rootFile-debugging/releases/tag/v3.0.0) 下载下方对应平台的文件，核对 SHA256SUMS.txt 后完整解压。
+从 [GitHub Releases](https://github.com/zxcvbnmnxd/Android-rootFile-debugging/releases/tag/v3.1.0) 下载下方对应平台的文件，核对 SHA256SUMS.txt 后完整解压。
 
 | 平台 | 平台包 | 在解压目录中启动 |
 | --- | --- | --- |
-| Windows x64 | `dny-3.0.0-windows-x64.zip` | 双击 `dny.exe` |
-| Linux x64 | `dny-3.0.0-linux-x64.tar.gz` | `./dny` |
-| macOS Apple Silicon | `dny-3.0.0-macos-arm64.tar.gz` | `./dny` |
+| Windows x64 | `dny-3.1.0-windows-x64.zip` | 双击 `dny.exe` |
+| Linux x64 | `dny-3.1.0-linux-x64.tar.gz` | `./dny` |
+| macOS Apple Silicon | `dny-3.1.0-macos-arm64.tar.gz` | `./dny` |
 
 保留程序旁的 Slint 动态库。预编译包无需 Python 和编译器，仍需将 Android SDK Platform-Tools 中的 `adb` 加入应用可用的 `PATH`。Linux 需要图形桌面和 GTK 3，压缩解压另需 `bsdtar`。macOS 包为命令行启动的构建，未做 Apple 公证。Intel Mac 暂无对应构建。
 
@@ -21,7 +25,7 @@
 3. 用 USB 连接手机并允许调试。在终端运行 `adb devices`，确认目标状态是 `device`。启动新版并允许设备上的 Root 授权。
 4. 核对左栏 `/sdcard` 和右栏 `/data`，打开书签页检查目录、分组和备注。正常退出后再打开一次，确认已保存。
 
-旧版书签没有设备标识。3.0 将它们导入首次成功读取旧文件时选中的 ADB 设备，USB 序列号和 TCP 地址分别保存。切换连接后看不到书签时，先切回导入时的连接检查。
+旧版书签没有设备标识。3.0 将它们导入首次成功读取旧文件时选中的 ADB 设备，3.1 起能读取同一手机序列号的 USB 和 TCP 连接共用书签。
 
 | 项目 | 迁移行为 |
 | --- | --- |

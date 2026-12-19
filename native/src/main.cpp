@@ -4,6 +4,11 @@
 #include "text_pages.hpp"
 #include "photo_info.hpp"
 #include "terminal.hpp"
+#include "media.hpp"
+#include "lite.hpp"
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
 #include "download.hpp"
 #include "transfer.hpp"
 #include "jobs.hpp"
@@ -13,6 +18,8 @@
 #include "editor.hpp"
 #include "phone_status.hpp"
 #include "mcp_host.hpp"
+#include "access.hpp"
+#include "desktop_data.hpp"
 #include "device_link.hpp"
 #include <algorithm>
 #include <filesystem>
@@ -29,6 +36,7 @@
 #endif
 #ifdef _WIN32
 #include <shlobj.h>
+#include <commdlg.h>
 #endif
 
 namespace fs = std::filesystem;
@@ -167,17 +175,7 @@ fs::path download_folder() {
     return downloads;
 }
 
-fs::path settings_file() {
-#ifdef _WIN32
-    if (auto dir = _wgetenv(L"LOCALAPPDATA")) return fs::path(dir) / "DnyManager/preferences";
-#elif defined(__APPLE__)
-    return user_home() / "Library/Application Support/DnyManager/preferences";
-#else
-    if (auto dir = std::getenv("XDG_CONFIG_HOME"); dir && *dir)
-        return fs::path(dir) / "DnyManager/preferences";
-#endif
-    return user_home() / ".config/DnyManager/preferences";
-}
+fs::path settings_file() { return access_log::root()/"preferences"; }
 
 // Version 2 kept one global list, either a bare array or {bookmarks,history}.
 bool import_bookmarks(const nlohmann::json &data,const std::string &id,std::vector<SavedFolder> &saved) {
@@ -198,23 +196,33 @@ bool import_bookmarks(const nlohmann::json &data,const std::string &id,std::vect
     return true;
 }
 
-std::vector<fs::path> legacy_locations(const char *program) {
+fs::path program_folder(const char *program) {
     std::error_code ec;
     auto exe=fs::absolute(program,ec);
 #ifdef _WIN32
     std::wstring buffer(32768,0);
     auto n=GetModuleFileNameW(nullptr,buffer.data(),DWORD(buffer.size()));
     if (n && n<buffer.size()) exe=buffer.substr(0,n);
+#elif defined(__APPLE__)
+    uint32_t length=0;
+    _NSGetExecutablePath(nullptr,&length);
+    std::vector<char> path(length);
+    if (length && !_NSGetExecutablePath(path.data(),&length)) exe=fs::canonical(path.data());
 #elif defined(__linux__)
     auto actual=fs::read_symlink("/proc/self/exe",ec);
     if (!ec) exe=actual;
 #endif
-    std::vector<fs::path> dirs{settings_file().parent_path(),exe.parent_path()};
+    return exe.parent_path();
+}
+
+std::vector<fs::path> legacy_locations(const char *program) {
+    std::vector<fs::path> dirs{settings_file().parent_path(),program_folder(program)};
 #ifdef __linux__
     auto xdg=std::getenv("XDG_DATA_HOME");
     dirs.push_back((xdg && *xdg?fs::path(xdg):user_home()/".local/share")/"DnyManager");
 #endif
     // Source checkout and the 2.0 Windows package.
+    std::error_code ec;
     auto cwd=fs::current_path(ec);
     if (!ec && fs::exists(cwd/"qml_model.py",ec)) dirs.push_back(cwd);
     return dirs;
@@ -293,6 +301,8 @@ int main(int argc, char **argv) {
             std::string keys;
             if (preferences>>std::quoted(keys) && !preferences::keys(keys).empty()) key_text=keys;
         }
+        bool external;
+        if (preferences>>external) ui->set_use_lite(external);
         change_language(language == "en" ? 1 : 0);
         ui->set_dark(dark);
     };
@@ -303,7 +313,7 @@ int main(int argc, char **argv) {
         std::error_code ec;
         fs::create_directories(config.parent_path(),ec);
         if (ec || !(std::ofstream(config) << (ui->get_language() ? "en" : "zh_CN") << ' '
-                     << ui->get_dark() << ' ' << ui->get_theme() << ' ' << ui->get_monet() << ' ' << ui->get_auto_update() << ' ' << std::quoted(key_text)))
+                     << ui->get_dark() << ' ' << ui->get_theme() << ' ' << ui->get_monet() << ' ' << ui->get_auto_update() << ' ' << std::quoted(key_text) << ' ' << ui->get_use_lite()))
             std::cerr << "Cannot save preferences\n";
     };
     auto bindings=preferences::keys(key_text);
@@ -458,7 +468,17 @@ done)sh";
     unsigned tool_epoch=0;
     std::vector<int> rss_history;
     bool live_sample=false;
-    auto clear_tool=[&] {
+    struct ToolPage {
+        int state=0,option=0,peak=1;
+        slint::SharedString output,filter,tag,package,message;
+        std::string png;
+        slint::Image capture;
+        std::vector<int> rss;
+        std::shared_ptr<slint::Model<slint::SharedString>> packages;
+    };
+    std::array<ToolPage,6> tool_pages{};
+    int active_tool=0;
+    auto reset_tool=[&] {
         ++tool_epoch;
         rss_history.clear();
         ui->set_rss(std::make_shared<slint::VectorModel<int>>());
@@ -469,10 +489,35 @@ done)sh";
         ui->set_package_list(std::make_shared<slint::VectorModel<slint::SharedString>>());
         ui->set_tool_state(0);
     };
-    ui->on_clear_tool(clear_tool);
+    auto clear_tool=[&] {
+        reset_tool();
+        for (auto &p:tool_pages) p=ToolPage{};
+        ui->set_tool_filter(""); ui->set_log_tag(""); ui->set_tool_option(0);
+        ui->set_selected_package(""); ui->set_admin_status("");
+    };
+    ui->on_switch_tool([&](int index) {
+        if (index<0 || index>=6 || index==active_tool) return;
+        auto &out=tool_pages[active_tool];
+        out.state=ui->get_tool_state(); out.option=ui->get_tool_option();
+        out.peak=ui->get_peak(); out.output=ui->get_tool_output();
+        out.filter=ui->get_tool_filter(); out.tag=ui->get_log_tag();
+        out.package=ui->get_selected_package(); out.message=ui->get_admin_status();
+        out.png=std::move(screenshot); out.capture=ui->get_capture();
+        out.packages=ui->get_package_list(); out.rss=std::move(rss_history);
+        active_tool=index;
+        reset_tool();
+        auto &in=tool_pages[index];
+        screenshot=std::move(in.png); rss_history=std::move(in.rss);
+        ui->set_tool_filter(in.filter); ui->set_log_tag(in.tag); ui->set_tool_option(in.option);
+        ui->set_tool_output(in.output); ui->set_selected_package(in.package);
+        ui->set_admin_status(in.message); ui->set_capture(in.capture);
+        if (in.packages) ui->set_package_list(in.packages);
+        ui->set_rss(std::make_shared<slint::VectorModel<int>>(rss_history));
+        ui->set_peak(in.peak); ui->set_tool_state(in.state);
+    });
     ui->on_query_tool([&](int tool,slint::SharedString value) {
         if (ui->get_device_index()<0 || ui->get_tool_busy() || ui->get_page()!=6 || serial.empty()) return;
-        if (!live_sample) clear_tool();
+        if (!live_sample) reset_tool();
         if (tool==6) ui->set_selected_package(value);
         ui->set_tool_busy(true);
         tool_worker=std::async(std::launch::async,[&,closing,id=serial,epoch=tool_epoch,tool,
@@ -488,7 +533,7 @@ done)sh";
             slint::invoke_from_event_loop([&,closing,id,epoch,tool,ok,data=std::move(data)]() mutable {
                 if (closing->load()) return;
                 ui->set_tool_busy(false);
-                if (epoch!=tool_epoch || serial!=id || ui->get_page()!=6 || ui->get_device_index()<0) return;
+                if (epoch!=tool_epoch || serial!=id || ui->get_device_index()<0) return;
                 if (!ok || data.empty()) { ui->set_tool_state(ok?2:3); return; }
                 if (tool==3) {
                     auto bytes=std::span<const uint8_t>(reinterpret_cast<const uint8_t *>(data.data()),data.size());
@@ -649,6 +694,11 @@ done)sh";
 
     std::vector<SavedFolder> saved;
     std::map<std::string,std::vector<std::string>> history;
+    const auto profiles=config.parent_path()/"devices";
+    files::TrashIndex trash(ui_test?fs::path{}:config.parent_path());
+    std::map<std::string,std::string> identities;
+    auto key=[&](const std::string &id) {auto i=identities.find(id); return i==identities.end()?id:i->second;};
+    auto on_device=[&](const std::string &id){return !id.empty() && (key(serial)==id || key(second)==id);};
     const auto history_file = config.parent_path() / "history";
     if (!ui_test) {
         std::ifstream input(history_file);
@@ -658,7 +708,7 @@ done)sh";
     }
     auto show_history = [&] {
         std::vector<slint::SharedString> list;
-        for (const auto &path : history[device(active_left)]) list.emplace_back(path);
+        for (const auto &path : history[key(device(active_left))]) list.emplace_back(path);
         ui->set_history(std::make_shared<slint::VectorModel<slint::SharedString>>(list));
         ui->set_left_back(left.cursor > 0);
         ui->set_left_forward(left.cursor+1 < int(left.trail.size()));
@@ -680,17 +730,82 @@ done)sh";
         }
     }
     std::vector<std::string> categories;
-    int group_index = 0;
+    int group_index = 1;
+    auto group_file=config.parent_path()/"bookmark-groups.json";
+    std::map<std::string,std::vector<std::string>> custom_groups;
+    if (!ui_test) try { files::load_json(group_file).get_to(custom_groups); } catch (...) {}
     std::set<std::pair<std::string,std::string>> folded_groups;
     auto folds=config.parent_path()/"folds.json";
     if (!ui_test) try { files::load_json(folds).get_to(folded_groups); } catch (...) {}
+    // Each profile supersedes the corresponding rows from the v3 shared files.
+    // Leave legacy files intact so a rollback can still read them.
+    std::set<std::string> profile_ids;
+    if (!ui_test) {
+        std::error_code ec;
+        for (auto &f:fs::directory_iterator(profiles,ec)) try {
+            if (f.path().extension()!=".json") continue;
+            auto data=files::load_json(f.path());
+            auto id=data.at("device").get<std::string>();
+            if (id.empty() || f.path().stem().string()!=link_manager::digest(id)) continue;
+            std::vector<SavedFolder> bookmarks_in;
+            for (auto &row:data.at("bookmarks"))
+                bookmarks_in.push_back({id,row.at(0),row.at(1),row.at(2)});
+            auto names=data.at("groups").get<std::vector<std::string>>();
+            auto folded=data.at("folded").get<std::vector<std::string>>();
+            auto recent=data.at("history").get<std::vector<std::string>>();
+            std::erase_if(saved,[&](auto &b){return b.device==id;});
+            saved.insert(saved.end(),bookmarks_in.begin(),bookmarks_in.end());
+            custom_groups[id]=names;history[id]=recent;
+            std::erase_if(folded_groups,[&](auto &entry){return entry.first==id;});
+            for (auto &name:folded) folded_groups.insert({id,name});
+            profile_ids.insert(id);
+        } catch (...) {std::cerr<<"Invalid device profile\n";}
+        imported=imported || fs::exists(profiles/"imported",ec);
+    }
+    auto persist_profiles=[&] {
+        if (ui_test && !fixture) return;
+        for (const auto &[id,_]:history) if (!id.empty()) profile_ids.insert(id);
+        for (const auto &[id,_]:custom_groups) if (!id.empty()) profile_ids.insert(id);
+        for (const auto &b:saved) profile_ids.insert(b.device);
+        for (const auto &id:profile_ids) {
+            auto rows=files::Json::array(), folded=files::Json::array();
+            for(auto &b:saved) if(b.device==id) rows.push_back({b.path,b.category,b.note});
+            for(auto &f:folded_groups) if(f.first==id) folded.push_back(f.second);
+            files::Json data={{"device",id},{"bookmarks",rows},{"groups",custom_groups[id]},{"folded",folded},{"history",history[id]}};
+            auto dest=profiles/(link_manager::digest(id)+".json");
+            if (files::load_json(dest)!=data) files::store_json(dest,data);
+        }
+        if (imported) files::store_json(profiles/"imported",true);
+    };
+    auto bind_profile=[&](const std::string &id,const std::string &physical) {
+        if (physical.empty()) return;
+        identities[id]=physical;
+        trash.bind(id,physical);
+        if (id==physical) return;
+        auto aliased=std::any_of(saved.begin(),saved.end(),[&](auto &b){return b.device==id;});
+        if(aliased) profile_ids.insert(id);
+        for (auto &b:saved) if(b.device==id) b.device=physical;
+        std::set<std::pair<std::string,std::string>> seen;
+        std::erase_if(saved,[&](auto &b){return !seen.emplace(b.device,b.path).second;});
+        auto merge=[&](auto &m) {
+            if (!m.contains(id)) return;
+            auto &values=m[physical];
+            for (auto &v:m[id]) if (std::find(values.begin(),values.end(),v)==values.end()) values.push_back(v);
+            m[id].clear();
+        };
+        merge(history); merge(custom_groups);
+        if (history[physical].size()>100) history[physical].resize(100);
+        for(auto &f:folded_groups) if(f.first==id) folded_groups.insert({physical,f.second});
+        std::erase_if(folded_groups,[&](auto &f){return f.first==id;});
+        if (!profile_ids.contains(id) && (history.contains(id) || custom_groups.contains(id))) profile_ids.insert(id);
+    };
     auto update_bookmarks = [&] {
         if (!ui_test && !imported && !serial.empty() && ui->get_device_index()>=0) {
             for (const auto &dir:legacy_locations(argv[0])) {
                 std::ifstream input(dir/"bookmarks.json");
                 if (!input) continue;
                 auto data=nlohmann::json::parse(input,nullptr,false);
-                if (import_bookmarks(data,serial,saved)) {
+                if (import_bookmarks(data,key(serial),saved)) {
                     imported=modified=true;
                     break;
                 }
@@ -698,16 +813,19 @@ done)sh";
         }
         auto previous = group_index > 0 && size_t(group_index) <= categories.size() ?
             categories[group_index-1] : std::string{};
-        categories.clear();
+        categories={""};
         std::stable_sort(saved.begin(),saved.end(),[](const auto &a,const auto &b) { return a.category < b.category; });
-        std::vector<slint::SharedString> groups{ui->get_language() ? "All groups" : "全部分组"};
-        for (const auto &item : saved) {
-            if (!attached(item.device) || (!categories.empty() && categories.back() == item.category)) continue;
-            categories.push_back(item.category);
-            groups.emplace_back(item.category.empty() ? (ui->get_language() ? "Default" : "默认") : item.category);
-        }
+        auto add_group=[&](const std::string &name) {
+            if (std::find(categories.begin(),categories.end(),name)==categories.end()) categories.push_back(name);
+        };
+        for (const auto &id:{serial,second}) if (!id.empty())
+            for (const auto &name:custom_groups[key(id)]) add_group(name);
+        for (const auto &item:saved) if (on_device(item.device)) add_group(item.category);
+        std::vector<slint::SharedString> groups;
+        for (const auto &name:categories)
+            groups.emplace_back(name.empty() ? (ui->get_language() ? "Default" : "默认") : name);
         auto match = std::find(categories.begin(),categories.end(),previous);
-        group_index = group_index > 0 && match != categories.end() ? int(match-categories.begin()) + 1 : 0;
+        group_index = group_index==0 ? 0 : match!=categories.end() ? int(match-categories.begin())+1 : 1;
         ui->set_groups(std::make_shared<slint::VectorModel<slint::SharedString>>(groups));
         ui->set_group_index(group_index);
         std::vector<Bookmark> items;
@@ -715,16 +833,17 @@ done)sh";
         bool left_saved = false, right_saved = false;
         for (size_t i = 0; i < saved.size(); ++i) {
             const auto &item = saved[i];
-            if (!attached(item.device) || ui->get_device_index() < 0) continue;
-            left_saved |= item.device==serial && item.path == left.path;
-            right_saved |= item.device==device(false) && item.path == right.path;
+            if (!on_device(item.device) || ui->get_device_index() < 0) continue;
+            left_saved |= item.device==key(serial) && item.path == left.path;
+            right_saved |= item.device==key(device(false)) && item.path == right.path;
             if (group_index && categories[group_index-1] != item.category) continue;
             bool first=shown.empty() || saved[shown.back()].category!=item.category || saved[shown.back()].device!=item.device;
-            bool collapsed=folded_groups.contains({item.device,item.category});
+            bool collapsed=!group_index && folded_groups.contains({item.device,item.category});
             if (collapsed && !first) continue;
             shown.push_back(i);
             Bookmark row{};
             row.path=slint::SharedString(item.path);
+            row.group_id=int(std::find(categories.begin(),categories.end(),item.category)-categories.begin());
             row.category=slint::SharedString(item.category);
             row.note=slint::SharedString(item.note);
             if (!second.empty()) row.device=slint::SharedString(item.device);
@@ -734,10 +853,28 @@ done)sh";
         ui->set_left_saved(left_saved);
         ui->set_right_saved(right_saved);
         ui->set_bookmarks(std::make_shared<slint::VectorModel<Bookmark>>(items));
+        if (modified && !ui_test) try {persist_profiles();modified=false;} catch (...) {std::cerr<<"Cannot store bookmarks\n";}
     };
     ui->on_filter_group([&](int index) {
+        if (index<0 || size_t(index)>categories.size()) return;
         group_index = index;
         update_bookmarks();
+    });
+    ui->on_create_group([&](slint::SharedString value) {
+        std::string group(value);
+        if (serial.empty() || group.find_first_not_of(" \t")==group.npos ||
+            group.find_first_of("\r\n")!=group.npos || group.size()>96) return false;
+        group=group.substr(group.find_first_not_of(" \t"));
+        group.resize(group.find_last_not_of(" \t")+1);
+        if (group=="默认" || group=="历史" || group=="Default" || group=="History" ||
+            std::find(categories.begin(),categories.end(),group)!=categories.end()) return false;
+        auto &list=custom_groups[key(serial)];
+        list.push_back(group);
+        if (!ui_test) try { persist_profiles(); }
+        catch (...) { list.pop_back(); return false; }
+        update_bookmarks();
+        group_index=int(std::find(categories.begin(),categories.end(),group)-categories.begin())+1;
+        update_bookmarks(); return true;
     });
     ui->on_change_language([&](int lang) { change_language(lang); update_bookmarks(); });
     ui->on_annotate([&](int index, slint::SharedString group, slint::SharedString note) {
@@ -750,8 +887,8 @@ done)sh";
     });
     ui->on_mark([&](bool first) {
         if (serial.empty()) return;
-        SavedFolder item{device(first), first ? left.path : right.path};
-        if (!std::erase(saved, item)) saved.push_back(item);
+        SavedFolder item{key(device(first)), first ? left.path : right.path};
+        if (!std::erase(saved, item)) { saved.push_back(item); group_index=1; }
         modified = true;
         update_bookmarks();
     });
@@ -759,7 +896,7 @@ done)sh";
         if (size_t(i)>=shown.size()) return;
         auto &b=saved[shown[i]];
         if (!folded_groups.erase({b.device,b.category})) folded_groups.insert({b.device,b.category});
-        if (!ui_test) try { files::store_json(folds,folded_groups); } catch (...) {}
+        if (!ui_test) try { persist_profiles(); } catch (...) {}
         update_bookmarks();
     });
     ui->on_reorder([&](int i,int delta) {
@@ -817,7 +954,7 @@ done)sh";
     auto publish = [&](bool first,bool failed,Rows rows) {
         auto &state=first ? left : right;
         if (!failed) {
-            auto &recent = history[device(first)];
+            auto &recent = history[key(device(first))];
             std::erase(recent,state.path);
             recent.insert(recent.begin(),state.path);
             if (recent.size()>100) recent.pop_back();
@@ -921,9 +1058,9 @@ done)sh";
         scanning=true;
         if (action || force) ui->set_link_busy(true);
         if (force) { ui->set_left_busy(true); ui->set_right_busy(true); }
-        discovery=std::async(std::launch::async,[&,closing,action,force,current=serial,
+        discovery=std::async(std::launch::async,[&,closing,action,force,current=serial,known=identities,
             allowRestart=!left.busy && !right.busy && !ui->get_transferring() && !ui->get_editing(),
-            ip=std::string(ui->get_phone_ip()),port=std::string(ui->get_phone_port()),trust=ui->get_trusted()] {
+            ip=std::string(ui->get_phone_ip()),port=std::string(ui->get_phone_port()),trust=ui->get_trusted()]() mutable {
             link_manager::Result r;
             if (ui_test) {
                 // Test/screenshot modes never enable networking, including on a trusted machine.
@@ -937,13 +1074,21 @@ done)sh";
                     if (!r.devices.empty()) r.selected=r.devices.front();
                 } catch (...) {}
             } else r=links.update(current,action,ip,port,trust,allowRestart);
+            std::erase_if(known,[&](const auto &p){return !r.has(p.first);});
+            if (!ui_test) for (auto &id:r.devices) if(!known.contains(id)) {
+                auto value=lite::identity(id);
+                known[id]=value.empty()?id:value;
+            }
             if (closing->load()) return;
-            slint::invoke_from_event_loop([&,closing,current,action,force,r=std::move(r)]() mutable {
+            slint::invoke_from_event_loop([&,closing,current,action,force,known=std::move(known),r=std::move(r)]() mutable {
                 if (closing->load()) return;
                 scanning=false;
                 ui->set_link_busy(false);
                 if (force) { ui->set_left_busy(false); ui->set_right_busy(false); }
                 if (current!=serial) return;
+                for (auto &[id,physical]:known)
+                    if (!identities.contains(id) || identities.at(id)!=physical) bind_profile(id,physical);
+                identities=std::move(known);
                 auto presentId=[&](const auto &id) {
                     return std::find(r.devices.begin(),r.devices.end(),id)!=r.devices.end();
                 };
@@ -987,6 +1132,7 @@ done)sh";
                     }
                     return;
                 }
+                if (changed && ui->get_page()==3) ui->invoke_settings_load();
                 if (changed) { clear_tool(); clear_clipboard(); ui->set_can_retry(!remaining.names.empty() && attached(remaining.device)); }
                 ++generation; cache.clear();
                 tick=0; ui->set_memory(""); sync_colors();
@@ -1036,21 +1182,45 @@ done)sh";
         if (index != -2) ui->set_query("");
         load(first, path, index!=-2);
     });
+    // Keep the editable path intact. Trim the idle label at UTF-8 boundaries,
+    // preferring complete trailing components over a partial directory name.
+    ui->on_display_path([](slint::SharedString value,float width) {
+        std::string_view path(value);
+        auto cost=[](unsigned char c) {
+            if (c>=128) return 14;
+            if (std::string_view("iIl./!|: ").find(c)!=std::string_view::npos) return 5;
+            return std::string_view("WMwm@%").find(c)!=std::string_view::npos?12:8;
+        };
+        int room=std::max(0,int(width)-5);
+        size_t start=path.size(),suffix=start;
+        while (start) {
+            size_t prev=start-1;
+            while (prev && (static_cast<unsigned char>(path[prev])&192)==128) --prev;
+            room-=cost(path[prev]);
+            if (room<0) break;
+            if (room>=18) suffix=prev;
+            start=prev;
+        }
+        if (!start) return value;
+        auto slash=path.find('/',suffix);
+        if (slash!=path.npos && slash-suffix<=8) suffix=slash;
+        return slint::SharedString("..."+std::string(path.substr(suffix)));
+    });
     ui->on_edit_path([&](bool first, slint::SharedString path) {
         active_left=first;
         ui->set_query("");
         load(first, std::string(path));
     });
     ui->on_forget_path([&](int i) {
-        auto &recent = history[device(active_left)];
+        auto &recent = history[key(device(active_left))];
         if (size_t(i) >= recent.size()) return;
         recent.erase(recent.begin() + i);
         show_history();
     });
     ui->on_revisit([&](int i,bool first) {
-        if (size_t(i)>=history[device(active_left)].size() || (first ? left : right).busy) return;
+        if (size_t(i)>=history[key(device(active_left))].size() || (first ? left : right).busy) return;
         ui->set_query(""); ui->set_page(0);
-        load(first,history[device(active_left)][i]);
+        load(first,history[key(device(active_left))][i]);
     });
     ui->on_open_bookmark([&](int i, bool first) {
         if (size_t(i) >= shown.size()) return;
@@ -1099,7 +1269,27 @@ done)sh";
     desktop_events.start(slint::TimerMode::Repeated,std::chrono::milliseconds(16),[] { desktop::pump(); });
 #endif
 #endif
+    std::vector<fs::path> media_folders;
     ui->set_desktop_drag(true);
+    lite::Bridge bridge;
+    bridge.bundle=program_folder(argv[0])/"editor";
+    bridge.drafts=config.parent_path()/"LiteXL";
+    slint::Timer editor_events;
+    editor_events.start(slint::TimerMode::Repeated,std::chrono::milliseconds(300),[&] {
+        for (const auto &event:bridge.poll()) {
+            if (event.saved) {
+                ++generation; cache.clear();
+                if (!ui->get_transferring() && !ui->get_link_busy()) {
+                    if (!left.busy && device(true)==event.device && left.path==event.folder) load(true,left.path);
+                    if (!right.busy && device(false)==event.device && right.path==event.folder) load(false,right.path);
+                }
+            }
+            if (!event.message.empty()) {
+                ui->set_toast(slint::SharedString(event.message));
+                status(17);
+            }
+        }
+    });
     files::Task job{}, editor{};
     editor_ui::Search find;
     std::vector<size_t> pages;
@@ -1141,9 +1331,127 @@ done)sh";
         ui->set_syntax(true);
     });
 
+    std::atomic_uint photo_epoch=0;
+    files::ThumbCache thumbs(ui_test?fs::path{}:config.parent_path()/"thumbnails");
+    std::map<std::string,std::string> gallery_stamps;
+    auto player_file=config.parent_path()/"players.json";
+    if(!ui_test) try {
+        auto p=files::load_json(player_file);
+        ui->set_audio_player(std::clamp(p.value("audio",0),0,4));
+        ui->set_video_player(std::clamp(p.value("video",0),0,4));
+        ui->set_audio_path(slint::SharedString(p.value("audio_path","")));
+        ui->set_video_path(slint::SharedString(p.value("video_path","")));
+    } catch (...) {}
+#ifdef _WIN32
+    ui->set_player_picker(true);
+    ui->on_browse_player([&](bool audio) {
+        std::wstring path(32768,0);
+        OPENFILENAMEW dialog{};
+        dialog.lStructSize=sizeof(dialog); dialog.hwndOwner=ui->window().win32_hwnd();
+        dialog.lpstrFilter=L"Windows (*.exe)\0*.exe\0\0";
+        dialog.lpstrFile=path.data();dialog.nMaxFile=DWORD(path.size());
+        dialog.Flags=OFN_EXPLORER|OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR;
+        if(!GetOpenFileNameW(&dialog)) return;
+        auto selected=slint::SharedString(utf8(fs::path(path.c_str())));
+        if(audio) ui->set_audio_path(selected); else ui->set_video_path(selected);
+        ui->invoke_save_players();
+    });
+#endif
+    ui->on_save_players([&] {
+        if(ui_test) return;
+        try {
+            auto audio=std::string(ui->get_audio_path()),video=std::string(ui->get_video_path());
+            files::store_json(player_file,{{"audio",ui->get_audio_player()},{"video",ui->get_video_player()},
+                {"audio_path",audio},{"video_path",video}});
+            if ((ui->get_audio_player()==4 && !fs::u8path(audio).is_absolute()) ||
+                (ui->get_video_player()==4 && !fs::u8path(video).is_absolute())) {
+                ui->set_toast(ui->get_language()?"Enter the full player path and click Apply":"请输入播放器完整路径并点击应用");
+                status(17);
+            } else status(2);
+        } catch (...) {status(3);}
+    });
+    ui->on_manage_mcp([&](int option) {
+        if(ui_test && !fixture && option!=-1) return;
+        const auto &list=access_log::tools();
+        auto base=config.parent_path();
+        access_log::Policy policy(base);
+        if(option!=-1 && (!ui_test || fixture)) {
+            if(!policy.valid || option==-2) for(auto &t:list) policy.denied.insert(t.first);
+            if(option==-3) policy.denied.clear();
+            else if(size_t(option)<list.size()) {
+                auto &name=list[option].first;
+                if(!policy.denied.erase(name)) policy.denied.insert(name);
+            }
+            try {files::store_json(base/"mcp-disabled.json",policy.denied);}
+            catch (...) {status(3);}
+            policy=access_log::Policy(base);
+        }
+        std::vector<AccessRow> rows;
+        int enabled=0;
+        for(auto &[name,note]:list) {
+            bool allow=policy.allows(name);
+            enabled+=allow;
+            rows.push_back({.name=slint::SharedString(name),.note=slint::SharedString(note),.allowed=allow});
+        }
+        ui->set_policy_error(!policy.valid);
+        ui->set_enabled_count(enabled);
+        ui->set_access_rows(std::make_shared<slint::VectorModel<AccessRow>>(rows));
+        if(ui->get_page()==7 && !ui_test) {
+            std::string logs;
+            for(auto &file:access_log::records(base)) {
+                std::ifstream input(file);
+                std::string line;
+                if(std::getline(input,line) && line.size()<256) logs+=line+"\n";
+            }
+            ui->set_audit(slint::SharedString(logs));
+        }
+    });
+    ui->on_clear_thumbs([&] {++photo_epoch;ui->set_cache_size(slint::SharedString(files::volume(thumbs.trim(0))));});
+    std::vector<files::BinRow> bin_entries;
+    std::future<void> bin_worker;
+    std::string bin_id;
+    ui->on_settings_load([&] {
+        ui->invoke_manage_mcp(-1);
+        ui->set_cache_size(slint::SharedString(files::volume(thumbs.trim())));
+        if(ui->get_bin_busy()) return;
+        bin_id=serial;
+        ui->set_bin_device(slint::SharedString(serial));
+        bin_entries.clear();
+        ui->set_bin_rows(std::make_shared<slint::VectorModel<TrashRow>>());
+        ui->set_bin_size("0 B"); ui->set_bin_failed(false);
+        if(ui_test || serial.empty() || ui->get_device_index()<0) return;
+        ui->set_bin_busy(true);
+        bin_worker=std::async(std::launch::async,[&,closing,id=serial] {
+            std::vector<files::BinRow> data;
+            bool error=false;
+            try {data=files::measure_trash(id,trash.list(id),*closing);}
+            catch (...) {error=true;}
+            if(closing->load()) return;
+            slint::invoke_from_event_loop([&,closing,id,error,data=std::move(data)]() mutable {
+                if(closing->load()) return;
+                ui->set_bin_busy(false);
+                if(id!=serial || ui->get_device_index()<0) {
+                    if(ui->get_page()==3) ui->invoke_settings_load();
+                    return;
+                }
+                ui->set_bin_failed(error);
+                bin_entries=std::move(data);
+                uint64_t total=0;
+                bool partial=false;
+                std::vector<TrashRow> rows;
+                for(auto &item:bin_entries) {
+                    if(item.kib>=0) total+=uint64_t(item.kib)*1024;
+                    else partial=true;
+                    rows.push_back({.path=slint::SharedString(item.path),
+                        .size=slint::SharedString(item.kib>=0?files::volume(uint64_t(item.kib)*1024):"—"),.folder=item.folder});
+                }
+                ui->set_bin_size(slint::SharedString((partial?"≥ ":"")+files::volume(total)));
+                ui->set_bin_rows(std::make_shared<slint::VectorModel<TrashRow>>(rows));
+            });
+        });
+    });
     std::vector<std::string> gallery;
     std::future<void> thumbnails;
-    std::atomic_uint photo_epoch=0;
     auto show_strip=[&] {
         ++photo_epoch;
         ui->set_thumbnails(std::make_shared<slint::VectorModel<slint::Image>>());
@@ -1155,18 +1463,27 @@ done)sh";
         for (int i=std::max(0,index-3);i<std::min(index+4,int(gallery.size()));++i)
             nearby.emplace_back(i-index,files::child(editor.folder,gallery[i]));
         auto epoch=photo_epoch.load();
-        thumbnails=std::async(std::launch::async,[&,closing,id=editor.device,epoch,nearby,old=std::move(thumbnails)] {
+        std::map<std::string,std::string> stamps;
+        for(auto &[delta,path]:nearby) if (gallery_stamps.contains(path)) stamps[path]=gallery_stamps.at(path);
+        thumbnails=std::async(std::launch::async,[&,closing,id=editor.device,epoch,nearby,stamps=std::move(stamps),old=std::move(thumbnails)] {
             if (old.valid()) old.wait();
             std::vector<std::pair<int,std::string>> strip;
             for (auto &[delta,path]:nearby) {
                 if (closing->load() || epoch!=photo_epoch) return;
                 try {
-                    files::Task img{};
-                    auto raw=files::read(id,path,&img);
-                    strip.emplace_back(delta,mcp::resize_png(raw,1,140));
+                    std::string stamp=stamps.contains(path)?stamps.at(path):"";
+                    auto png=thumbs.get(stamp);
+                    if (png.empty()) {
+                        files::Task img{};
+                        auto raw=files::read(id,path,&img);
+                        png=mcp::resize_png(raw,1,140);
+                        thumbs.put(stamp,png);
+                    }
+                    strip.emplace_back(delta,std::move(png));
                 } catch (...) {}
             }
             if (closing->load()) return;
+            thumbs.trim();
             slint::invoke_from_event_loop([&,closing,epoch,strip=std::move(strip)] {
                 if (closing->load() || epoch!=photo_epoch || !ui->get_gallery()) return;
                 std::vector<slint::Image> images;
@@ -1188,7 +1505,6 @@ done)sh";
     };
     auto storage=ui_test ? fs::path{} : config.parent_path();
     files::Jobs jobs(storage);
-    files::TrashIndex trash(storage);
     bool restoring=false;
     if (!ui_test) try {
         remaining=files::resume(files::load_json(storage/"active.json"));
@@ -1255,7 +1571,10 @@ done)sh";
         ui->set_current("");
         ui->set_percent(-1);
         status(1);
-        transfer = std::async(std::launch::async, [&, task=job, closing,resumable]() mutable {
+        const bool external_edit=job.action==files::Edit && !ui_test && ui->get_use_lite() &&
+            !ui->get_editing() && !job.offset && !job.jump && job.argument.empty() && bridge.available();
+        transfer = std::async(std::launch::async, [&, task=job, closing,resumable,external_edit]() mutable {
+            std::string editor_identity;
             size_t done = 0;
             bool stopped=false;
             try {
@@ -1306,8 +1625,16 @@ done)sh";
                             ui->set_rate(slint::SharedString(text));
                         });
                     };
-                    if (task.action == files::Edit)
+                    if (task.action==files::PlayMedia) {
+                        auto folder=files::temporary_folder(fs::temp_directory_path());
+                        task.destination=utf8(folder);
+                        auto src=files::child(task.folder,name);
+                        auto q=adb::quote(src);
+                        adb::root(task.device,"[ -f "+q+" ] && [ ! -L "+q+" ]");
+                        files::fetch(task.device,src,files::local_child(folder,name),progress);
+                    } else if (task.action == files::Edit)
                     {
+                        if (external_edit && files::kind(name)!=1) editor_identity=lite::identity(task.device);
                         if (!files::read_page(task,stop_batch)) {
                             task.match=std::string::npos;
                             break;
@@ -1316,7 +1643,7 @@ done)sh";
                             task.details={files::photo_info(task.original),files::photo_details(task.original)};
                             if (task.image_format=="jpe" || task.image_format=="jfif") task.image_format="jpg";
                         }
-                        if (task.image_format=="webp" || task.image_format=="hdr" || task.image_format=="pic" || task.image_format=="psd" || task.image_format=="ppm" || task.image_format=="pgm" || task.image_format=="tga") {
+                        if (task.image_format=="heic" || task.image_format=="heif" || task.image_format=="avif" || task.image_format=="webp" || task.image_format=="hdr" || task.image_format=="pic" || task.image_format=="psd" || task.image_format=="ppm" || task.image_format=="pgm" || task.image_format=="tga") {
                             task.original=mcp::resize_png(task.original,1,32768);
                             task.image_format="png";
                         }
@@ -1353,13 +1680,15 @@ done)sh";
             } catch (const std::exception &e) { std::cerr << e.what() << '\n'; }
             if (closing->load()) return;
             stopped=stop_batch.load();
-            slint::invoke_from_event_loop([&, done, closing, resumable, stopped, task=std::move(task)]() mutable {
+            slint::invoke_from_event_loop([&, done, closing, resumable, stopped, editor_identity=std::move(editor_identity), task=std::move(task)]() mutable {
                 if (closing->load()) return;
                 ui->set_completed(int(done));
                 ui->set_transferring(false);
                 ui->set_rate("");
                 ui->set_batch_transfer(false);
                 ui->set_searching(false);
+                if (ui->get_page()==3 && (task.action==files::Restore || task.action==files::Delete || task.action==files::Purge))
+                    ui->invoke_settings_load();
                 if (task.action==files::Search && stop_batch.load()) { status(23); return; }
                 bool ok = done == task.names.size();
                 if (resumable && !ok) {
@@ -1418,6 +1747,17 @@ done)sh";
                     ui->set_pending(slint::SharedString(selected));
                     return;
                 }
+                if (task.action==files::PlayMedia) {
+                    if (!task.destination.empty()) {
+                        auto folder=fs::u8path(task.destination);
+                        media_folders.push_back(folder);
+                        int kind=files::kind(task.names.front());
+                        int mode=kind==3?ui->get_audio_player():kind==2?ui->get_video_player():0;
+                        auto program=std::string(kind==3?ui->get_audio_path():ui->get_video_path());
+                        if (ok && media::open(folder/fs::u8path(task.names.front()),mode,program)) { status(0); return; }
+                    }
+                    status(27); return;
+                }
                 if (task.action == files::Download) { status(ok ? 2 : stopped ? 22 : 3); return; }
                 if (task.action == files::DragOut) {
                     std::vector<fs::path> paths;
@@ -1469,6 +1809,14 @@ done)sh";
                             ui->set_viewing(true);
                             editor.original.clear();
                             return;
+                        }
+                        if (!ui_test && ui->get_use_lite() && !ui->get_editing() && !task.truncated &&
+                            !editor_identity.empty()) {
+                            std::ostringstream appearance;
+                            appearance << (ui->get_language()?"en":"zh") << " " << ui->get_dark();
+                            for (auto c:{ui->get_editor_accent(),ui->get_editor_surface(),ui->get_editor_ink()})
+                                appearance << " " << int(c.red()) << " " << int(c.green()) << " " << int(c.blue());
+                            if (bridge.open(task,editor_identity,appearance.str())) return;
                         }
                         if (!ui->get_editing()) { pages={0}; ui->set_needle(""); ui->set_replacement(""); }
                         if (!task.scanned.empty() && !task.scanned.front()) pages=task.scanned;
@@ -1538,6 +1886,7 @@ done)sh";
         status(0);
         ui->set_replacing(false);
         ui->set_conflicts(int(job.renamed.size()));
+        ui->set_delete_count(int(job.names.size()));
         ui->set_operation(job.action);
         ui->set_filename(job.action == files::Rename ? slint::SharedString(job.names.front()) : slint::SharedString());
         ui->set_pending(slint::SharedString(second.empty() || !job.peer.empty() || job.action==files::Digest ? message : job.device+"\n"+message));
@@ -1752,10 +2101,17 @@ done)sh";
             ui->set_filename(slint::SharedString(name));
             return;
         }
+        if (action==files::Edit && job.names.size()==1 && folders.empty() && media::playable(job.names.front())) {
+            job.action=files::PlayMedia; job.destination.clear(); execute(); return;
+        }
         if (action==files::Edit) {
-            gallery.clear();
-            for (auto &item:pane.visible) if (!item.folder && item.kind==1)
+            gallery.clear(); gallery_stamps.clear();
+            for (auto &item:pane.visible) if (!item.folder && item.kind==1) {
                 gallery.emplace_back(item.name);
+                auto path=files::child(job.folder,gallery.back());
+                if (!std::string_view(item.modified).empty() && !std::string_view(item.bytes).empty())
+                    gallery_stamps[path]=files::Json::array({key(job.device),path,std::string(item.modified),std::string(item.bytes)}).dump();
+            }
         }
         if (action == 28) { ui->invoke_copy_text(slint::SharedString(message)); status(2); return; }
         if ((action == files::Edit || action == files::Rename) && job.names.size() != 1) return;
@@ -1849,6 +2205,12 @@ done)sh";
         job.original=job.details[i];
         prompt(job.original);
         ui->set_password(""); ui->set_filename("Extracted");
+    });
+    ui->on_restore_entry([&](int i) {
+        if(!available() || bin_id!=serial || size_t(i)>=bin_entries.size()) { status(3);return; }
+        const auto &row=bin_entries[i];
+        job=files::Task{files::Restore,serial,left.path,"",{row.entry}};
+        prompt(row.path);
     });
     ui->on_trash_item([&](int i,bool purge) {
         if (job.action!=files::Trash || job.details.empty()) return;
@@ -2111,7 +2473,7 @@ done)sh";
                     {"right",describe(right,ui->get_right_scroll())}};
         }
         if (tool=="ui_memory") return {{"memory",std::string(ui->get_memory())}};
-        if (tool=="ui_history") return history[device(first)];
+        if (tool=="ui_history") return history[key(device(first))];
         if (tool=="ui_mcp_status") return {{"running",true},{"url","http://127.0.0.1:8744/mcp"},{"device",serial}};
         if (tool=="ui_mcp_toggle") {
             stop_server.start(slint::TimerMode::SingleShot,std::chrono::milliseconds(300),[&] {
@@ -2132,13 +2494,13 @@ done)sh";
         }
         if (tool=="ui_bookmarks") {
             Json list=Json::array();
-            for (auto &b:saved) if (b.device==serial)
+            for (auto &b:saved) if (b.device==key(serial))
                 list.push_back({{"path",b.path},{"note",b.note},{"group",b.category}});
             return list;
         }
         if (!available() || ui->get_editing() || ui->get_link_busy()) throw std::runtime_error("UI busy");
         if (tool=="ui_bookmark_add" || tool=="ui_bookmark_remove") {
-            SavedFolder b{serial,path,args.value("group",""),args.value("note","")};
+            SavedFolder b{key(serial),path,args.value("group",""),args.value("note","")};
             std::erase(saved,b);
             if (tool=="ui_bookmark_add") saved.push_back(b);
             modified=true;
@@ -2146,7 +2508,7 @@ done)sh";
             return "OK";
         }
         if (tool=="ui_bookmark_goto" || tool=="ui_navigate") {
-            if (tool=="ui_bookmark_goto" && std::find(saved.begin(),saved.end(),SavedFolder{serial,path})==saved.end())
+            if (tool=="ui_bookmark_goto" && std::find(saved.begin(),saved.end(),SavedFolder{key(serial),path})==saved.end())
                 throw std::runtime_error("Bookmark not found");
             ui->set_page(0);
             ui->invoke_edit_path(first,slint::SharedString(path));
@@ -2216,6 +2578,9 @@ done)sh";
     if (ui_test && !mcp_test) {
         if (argc > 3) ui->set_page(std::atoi(argv[3]));
         if (argc > 4) { change_language(1); ui->set_dark(true); ui->set_theme(2); }
+        if (argc > 4 && std::string_view(argv[4]) == "compact") {
+            ui->window().set_size(slint::LogicalSize({800, 560}));
+        }
         if (argc > 4 && std::string_view(argv[4]) == "monet") { change_language(0); ui->set_monet(true); }
         timer.start(slint::TimerMode::Repeated, std::chrono::milliseconds(250), [&, attempts=0, gesture=0, tool_step=0, pressed_at=0, navigation=false, editing=false]() mutable {
             if (++attempts < 60 && (ui->get_left_busy() || ui->get_right_busy() || attempts < 4)) return;
@@ -2418,6 +2783,10 @@ done)sh";
                                            !data.empty() && data==screenshot;
                         }
                     }
+                    if (tool_step==13 && (!ui->get_package_list()->row_count() || ui->get_tool_state()!=1)) {
+                        std::cerr<<"Tool cache did not restore the package list\n";
+                        test_passed=false;
+                    }
                     if (tool_step%2==0 && tool_step<14) {
                         ui->set_tool_index(tool_step/2==6 ? 0 : tool_step/2);
                     } else if (tool_step%2==1) {
@@ -2437,6 +2806,9 @@ done)sh";
                 }
             }
             if (navigation && !editing && attempts < 60) {
+                if (!test_passed) std::cerr<<"File/setting checks failed before navigation\n";
+                if (left.path!="/" || right.path!="/data/local/tmp")
+                    std::cerr<<"Typed path failed: "<<left.path<<" / "<<right.path<<"\n";
                 test_passed &= left.path == "/" && right.path == "/data/local/tmp";
                 test_passed &= ui->get_left_back() && !ui->get_left_forward() && history[serial].size()>=3;
                 std::ifstream values(config);
@@ -2515,15 +2887,28 @@ done)sh";
             }
             if (argc > 3 && (std::string_view(argv[3]) == "info" || std::string_view(argv[3]) == "mode")) {
                 if (attempts == 4 && !left.visible.empty()) {
-                    ui->invoke_pick(true, 0, 0);
+                    auto row=std::find_if(left.visible.begin(),left.visible.end(),[](const auto &item){return !item.folder;});
+                    ui->invoke_pick(true, row==left.visible.end()?0:int(row-left.visible.begin()), 0);
                     ui->invoke_command(true, std::string_view(argv[3]) == "info" ? files::Inspect : files::ReadMode);
                     return;
                 }
                 if (ui->get_transferring() && attempts < 60) return;
             }
+            if (argc>3 && std::string_view(argv[3])=="purge" && serial=="ci-phone") {
+                ui->set_operation(files::Purge);
+                ui->set_delete_count(1);
+                ui->set_pending("/sdcard/notes.txt");
+            }
+            if (argc>3 && std::string_view(argv[3])=="delete" && serial=="ci-phone") {
+                ui->invoke_command(true,files::SelectAll);
+                ui->invoke_command(true,files::Delete);
+            }
+            if (argc>3 && std::string_view(argv[3])=="long-path")
+                ui->set_left_path("/sdcard/Android/data/com.example.longname/files/Documents/2026/December/Camera");
             if (argc > 3 && std::string_view(argv[3]) == "bookmarks") {
                 ui->invoke_mark(true); ui->invoke_mark(false);
                 ui->invoke_annotate(0,"Android","SD");
+                ui->invoke_filter_group(0);
                 ui->set_page(1);
             }
             if (argc > 3 && std::string_view(argv[3]) == "image") {
@@ -2563,6 +2948,25 @@ done)sh";
             if (argc>3 && std::string_view(argv[3])=="symlink") {
                 ui->invoke_pick(true,2,0);
                 ui->invoke_command(true,files::Symlink);
+            }
+            if (argc>3 && std::string_view(argv[3])=="processes" && serial=="ci-phone") {
+                ui->set_page(6);ui->set_tool_index(1);
+            }
+            if (argc>3 && std::string_view(argv[3])=="settings-media" && serial=="ci-phone") {
+                if(!tool_step) {
+                    ui->set_page(3);
+                    tool_step=1;
+                    return;
+                }
+                if(tool_step++==1) {
+                    ui->set_bin_device("ci-phone");ui->set_bin_size("16.0 MiB");
+                    ui->set_bin_rows(std::make_shared<slint::VectorModel<TrashRow>>(std::vector<TrashRow>{
+                        {.path="/sdcard/Download/report.txt",.size="4 KiB",.folder=false},
+                        {.path="/sdcard/Pictures/Album",.size="16 MiB",.folder=true}}));
+                    ui->window().take_snapshot();
+                    ui->window().dispatch_pointer_scroll_event(slint::LogicalPosition({460,280}),0,-490);
+                    return;
+                }
             }
             if (argc>3 && std::string_view(argv[3])=="packages" && serial=="ci-phone") {
                 if (!tool_step) {
@@ -2619,7 +3023,11 @@ done)sh";
                     window.dispatch_pointer_move_event(end);
                     window.dispatch_pointer_release_event(end, slint::PointerEventButton::Left);
                 };
+                // A deliberately horizontal drag can now start on the filename.
                 swipe(200, 30, 0, 760, 256);
+                test_passed &= std::string(ui->get_pending())=="/sdcard/Download\n→ /data/Download";
+                ui->invoke_confirm(false);
+                ui->invoke_command(true,files::Clear);
                 swipe(144, 8, 22, 760, 256);
                 test_passed &= std::string_view(ui->get_pending()).empty() && !left.busy && !ui->get_left_count();
                 swipe(144, 30, 0, 760, 256);
@@ -2710,7 +3118,7 @@ done)sh";
                 ui->invoke_command(true,39);
                 test_passed &= ui->get_clipboard_count()==0;
                 ui->invoke_command(true, files::Delete);
-                test_passed &= std::string(ui->get_pending()) == "/sdcard/Download\n/sdcard/notes.txt";
+                test_passed &= ui->get_delete_count()==2 && std::string(ui->get_pending()) == "/sdcard/Download\n/sdcard/notes.txt";
                 ui->invoke_confirm(false);
                 ui->invoke_pick(true, 0, 2);
                 test_passed &= ui->get_left_count() == 3;
@@ -2770,6 +3178,7 @@ done)sh";
                            && !left.visible.back().folder;
                 ui->invoke_filter("MUS");
                 test_passed &= left.visible.size() == 1 && left.visible[0].folder;
+                if (!test_passed) std::cerr<<"File gesture or shortcut check failed\n";
                 ui->invoke_mark(true);
                 ui->invoke_mark(false);
                 ui->set_keys("Q X V A H +N"); ui->invoke_apply_keys();
@@ -2782,6 +3191,7 @@ done)sh";
                     ui->invoke_reorder(0,1);
                     test_passed &= saved[shown[1]].path==original;
                     ui->invoke_reorder(1,-1);
+                    ui->invoke_filter_group(0);
                     ui->invoke_fold(0);
                     test_passed &= shown.size()==1;
                     ui->invoke_fold(0);
@@ -2796,6 +3206,29 @@ done)sh";
                 auto left_index = saved.front().path == left.path ? 0 : 1;
                 ui->invoke_remove_bookmark(left_index);
                 test_passed &= !ui->get_left_saved() && ui->get_right_saved();
+                test_passed &= ui->invoke_create_group("empty group") && shown.empty();
+                test_passed &= !ui->invoke_create_group("empty group");
+                ui->invoke_filter_group(1);
+                if (!test_passed) std::cerr<<"Bookmark checks failed, visible="<<shown.size()<<"\n";
+                if (fixture) {
+                    history["alias"]={"/test"};
+                    saved.push_back({"alias","/test","demo","note"});
+                    bind_profile("alias","physical");
+                    persist_profiles();
+                    auto persisted=files::load_json(profiles/(link_manager::digest("physical")+".json"));
+                    test_passed &= persisted.at("bookmarks").size()==1 && persisted.at("history").at(0)=="/test";
+                    ui->set_page(7);
+                    ui->invoke_manage_mcp(-1);
+                    test_passed &= window.take_snapshot().has_value();
+                    auto count=ui->get_enabled_count();
+                    auto width=window.size().width/window.scale_factor();
+                    click(width-78,302);
+                    if (ui->get_enabled_count()!=count-1 || access_log::Policy(config.parent_path()).allows("device_info")) {
+                        test_passed=false;
+                        std::cerr<<"Permission switch failed\n";
+                    }
+                    ui->invoke_manage_mcp(-3);
+                }
                 for (int page : {1, 2, 3, 4, 0}) {
                     ui->set_page(page);
                     ui->invoke_change_language(page % 2);
@@ -2803,16 +3236,14 @@ done)sh";
                     test_passed &= ui->window().take_snapshot().has_value();
                     if (page == 3) {
                         auto width = window.size().width / window.scale_factor();
-                        click(width - 60, 274);
+                        click(width - 86, 292);
                         if (ui->get_dark()) {
                             std::cerr << "Themed switch did not toggle\n";
                             test_passed = false;
                         }
-                        click(width - 100, 200);
-                        test_passed &= window.take_snapshot().has_value();
-                        click(width - 95, 258);
+                        click(width - 250, 244);
                         if (ui->get_language() != 0) {
-                            std::cerr << "Themed language menu did not select Chinese\n";
+                            std::cerr << "Language segment did not select Chinese\n";
                             test_passed = false;
                         }
                     }
@@ -2850,9 +3281,14 @@ done)sh";
     stop_wallpaper=true; if (wallpaper.valid()) wallpaper.wait();
     if (discovery.valid()) discovery.wait();
     if (transfer.valid()) transfer.wait();
+    for (const auto &folder:media_folders) {
+        std::error_code ec;
+        fs::remove_all(folder,ec);
+    }
     if (tool_worker.valid()) tool_worker.wait();
     if (thumbnails.valid()) thumbnails.wait();
     if (admin_worker.valid()) admin_worker.wait();
+    if (bin_worker.valid()) bin_worker.wait();
     if (cleanup_worker.valid()) cleanup_worker.wait();
     if (prefetch.valid()) prefetch.wait();
     if (left.worker.valid()) left.worker.wait();
@@ -2864,16 +3300,6 @@ done)sh";
     if (ui_test) return test_passed ? 0 : 1;
     std::error_code ec;
     fs::create_directories(config.parent_path(), ec);
-    if (modified && !ec) {
-        std::ofstream output(bookmarks);
-        output << (imported?"#3\n":"#2\n");
-        for (const auto &item : saved)
-            output << std::quoted(item.device) << ' ' << std::quoted(item.path) << ' '
-                   << std::quoted(item.category) << ' ' << std::quoted(item.note) << '\n';
-        if (!output) std::cerr << "Cannot save bookmarks\n";
-    }
-    std::ofstream history_output(history_file);
-    for (const auto &[id, paths] : history)
-        for (const auto &path : paths) history_output << std::quoted(id) << ' ' << std::quoted(path) << '\n';
+    try {persist_profiles();} catch (...) {std::cerr<<"Cannot save profiles\n";}
     save_settings();
 }

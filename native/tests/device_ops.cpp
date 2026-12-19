@@ -5,11 +5,12 @@
 #include "text_pages.hpp"
 #include "file_tools.hpp"
 #include "jobs.hpp"
+#include "desktop_data.hpp"
 #include "phone_status.hpp"
 #include <iostream>
 
 int main(int argc, char **argv) {
-    if (argc != 2) return 2;
+    if (argc != 2 && !(argc==3 && std::string_view(argv[2])=="--trash")) return 2;
     using namespace files;
     std::string id = argv[1];
     auto dir = adb::run({"-s", id, "shell", "-T", "mktemp -d /data/local/tmp/dny.XXXXXXXX"});
@@ -18,6 +19,22 @@ int main(int argc, char **argv) {
         dir.substr(20).find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789") != dir.npos)
         return 3;
     try {
+        if(argc==3) {
+            adb::root(id,"cd "+adb::quote(dir)+" && mkdir collection && echo sample > collection/one && echo note > note.txt");
+            Task move{Delete,id,dir};
+            std::vector<std::string> entries;
+            for (auto name:{"collection","note.txt"}) execute(move,name,[&](auto path){entries.push_back(path);});
+            auto measured=measure_trash(id,entries,std::atomic_bool(false));
+            if(measured.size()!=2 || !measured[0].folder || measured[1].folder || measured[0].kib<0 || measured[1].kib<0)
+                throw std::runtime_error("trash measurement");
+            for(auto &row:measured) {
+                auto restore=bin_item(id,row.entry,Restore);
+                execute(restore,restore.names.at(0));
+                std::cout<<row.kib<<" KiB restored\n";
+            }
+            adb::root(id,"cd "+adb::quote(dir)+" && test $(cat collection/one) = sample && test $(cat note.txt) = note && rm collection/one note.txt && rmdir collection && rmdir "+adb::quote(dir));
+            std::cout<<"file and directory verified and removed\n"; return 0;
+        }
         const std::string file = "hello '中文.txt";
         Task task{NewFolder, id, dir, dir};
         execute(task, "sub");

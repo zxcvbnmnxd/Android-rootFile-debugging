@@ -3,6 +3,7 @@
 #include <httplib.h>
 #include "mcp_host.hpp"
 #include "mcp_tools.hpp"
+#include "access.hpp"
 #include <deque>
 #include <future>
 #include <thread>
@@ -11,7 +12,7 @@ using namespace std::chrono_literals;
 
 #include <iostream>
 
-static Json rpc(const Json &data,const Json &tools,const McpHost::Handler &handler) {
+static Json rpc(const Json &data,const Json &tools,const McpHost::Handler &handler,const char *source) {
     Json reply = {{"jsonrpc","2.0"},{"id",data["id"]}};
     auto method = data["method"].get<std::string>();
     auto &out = reply["result"];
@@ -21,14 +22,26 @@ static Json rpc(const Json &data,const Json &tools,const McpHost::Handler &handl
             auto v = params.value("protocolVersion","");
             if (v != "2024-11-05" && v != "2025-03-26" && v != "2025-06-18") v = "2025-11-25";
             out = {{"protocolVersion",v},{"capabilities",{{"tools",Json::object()}}},
-                   {"serverInfo",{{"name","Dny"},{"version","3.0.0"}}}};
+                   {"serverInfo",{{"name","Dny"},{"version","3.1.0"}}}};
         } else if (method == "ping") out = Json::object();
-        else if (method == "tools/list") out = {{"tools",tools}};
+        else if (method == "tools/list") {
+            access_log::Policy policy(access_log::root());
+            Json visible=Json::array();
+            for (auto &t:tools) if (policy.allows(t.at("name"))) visible.push_back(t);
+            out={{"tools",visible}};
+        }
         else if (method == "tools/call") {
             auto name = params.at("name").get<std::string>();
+            bool known=std::any_of(tools.begin(),tools.end(),[&](auto &t){return t.at("name")==name;});
+            access_log::Call call{known?name:"unknown",source};
+            if (!known || !access_log::Policy(access_log::root()).allows(name)) {
+                call.state="denied";
+                throw std::runtime_error("Tool disabled or unavailable");
+            }
             auto args = params.value("arguments",Json::object());
             mcp::validate(name,args);
             auto value = handler(name,args);
+            call.state="ok";
             std::string text = value.is_string() ? value.get<std::string>() : value.dump();
             Json block = {{"type","text"},{"text",text}};
             if (name == "screenshot") block = {{"type","image"},{"mimeType","image/png"},{"data",text}};
@@ -52,7 +65,9 @@ std::string McpHost::query_device(const std::string &id,int tool,const std::stri
     Json args=Json::object();
     if (tool==0) args["third_party_only"]=third_party;
     if (tool==1) {
-        args["sort"]=option==1?"cpu":option==2?"pid":"rss";
+        static constexpr const char *order[]={"rss","cpu","pid","name","user","rss_asc","cpu_asc","pid_asc","name_desc","user_desc"};
+        args["sort"]=order[std::clamp(option,0,9)];
+        args["filter"]=filter;
         args["top_n"]=500;
     }
     if (tool==2) {
@@ -115,7 +130,7 @@ int McpHost::stdio_server(std::string device) {
             !data.contains("method") || !data["method"].is_string()) {
             reply={{"jsonrpc","2.0"},{"id",nullptr},{"error",{{"code",data.is_discarded()?-32700:-32600},{"message","Invalid JSON-RPC request"}}}};
         } else if (!data.contains("id")) continue;
-        else reply=rpc(data,tools,invoke);
+        else reply=rpc(data,tools,invoke,"stdio");
         std::cout<<reply.dump(-1,' ',false,Json::error_handler_t::replace)<<std::endl;
     }
     return 0;
@@ -171,7 +186,7 @@ struct McpHost::State {
             res.status = 400; return;
         }
         if (!data.contains("id")) { res.status = 202; return; }
-        auto reply=rpc(data,mcp::catalog(),[this](const auto &name,const auto &args) { return call(name,args); });
+        auto reply=rpc(data,mcp::catalog(),[this](const auto &name,const auto &args) { return call(name,args); },"HTTP");
         res.set_content(reply.dump(-1,' ',false,Json::error_handler_t::replace),"application/json");
     }
 };

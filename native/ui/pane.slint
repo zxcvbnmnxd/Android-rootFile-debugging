@@ -10,6 +10,7 @@ export component Pane inherits Sheet {
     in property <bool> can-forward;
     in property <string> heading;
     in property <string> path;
+    pure callback display-path(string,float) -> string;
     in property <[Entry]> rows;
     in property <bool> busy;
     in property <bool> failed;
@@ -91,7 +92,7 @@ export component Pane inherits Sheet {
                 blue: !root.first;
                 glyph: @image-url("icons/phone.svg");
             }
-            Title { text: root.heading; horizontal-stretch: 1; }
+            Title { text: root.heading; horizontal-stretch: 1; overflow: elide; min-width: 0px; }
             IconAction {
                 enabled: !root.busy && !root.failed;
                 caption: root.saved ? @tr("Remove bookmark") : @tr("Bookmark folder");
@@ -140,24 +141,36 @@ export component Pane inherits Sheet {
                     glyph: @image-url("icons/home.svg");
                     invoked => { root.navigate(-3); }
                 }
-                address := TextInput {
-                    selection-background-color: Scheme.primary;
-                    selection-foreground-color: Scheme.on-primary;
-                    enabled: !root.busy && !root.locked;
-                    accepted => {
-                        root.edit-path(self.text);
-                        self.text = root.path;
-                        keys.focus();
+                path-box := Rectangle {
+                    horizontal-stretch: 1; min-width: 0px; clip: true;
+                    property <string> compact: root.display-path(root.path, self.width / 1px);
+                    address := TextInput {
+                        selection-background-color: Scheme.primary;
+                        selection-foreground-color: Scheme.on-primary;
+                        enabled: !root.busy && !root.locked;
+                        accepted => {
+                            root.edit-path(self.text);
+                            self.text = root.path;
+                            keys.focus();
+                        }
+                        changed has-focus => { if !self.has-focus { self.text = root.path; } }
+                        key-pressed(event) => {
+                            if event.text == Key.Escape { self.text = root.path; keys.focus(); return accept; }
+                            return reject;
+                        }
+                        width: parent.width; height: parent.height;
+                        vertical-alignment: center;
+                        color: Scheme.ink;
+                        font-size: 13px;
                     }
-                    changed has-focus => { if !self.has-focus { self.text = root.path; } }
-                    key-pressed(event) => {
-                        if event.text == Key.Escape { self.text = root.path; return accept; }
-                        return reject;
+                    if !address.has-focus && path-box.compact != root.path : Rectangle {
+                        background: Scheme.background;
+                        Text {
+                            x: 0px; y: 0px; width: parent.width; height: parent.height;
+                            text: path-box.compact; font-size: 13px; color: Scheme.ink;
+                            vertical-alignment: center; horizontal-alignment: left;
+                        }
                     }
-                    horizontal-stretch: 1;
-                    vertical-alignment: center;
-                    color: Scheme.ink;
-                    font-size: 13px;
                 }
                 IconAction {
                     enabled: !root.failed && !root.busy;
@@ -362,8 +375,9 @@ export component Pane inherits Sheet {
                     if !self.moved-away && (abs(self.mouse-y - self.start-y) >= 6px ||
                         abs(self.mouse-x - self.start-x) >= 10px) {
                         self.moved-away = true;
-                        if !self.right && self.start-x >= 12px && self.start-x < 36px &&
-                            abs(self.mouse-y - self.start-y) < 6px { self.dragging = true; }
+                        if !self.right && abs(self.mouse-x - self.start-x) > 1.35 * abs(self.mouse-y - self.start-y) {
+                            self.dragging = true;
+                        }
                     }
                     if self.dragging {
                         root.drag(self.origin, root.rows[self.origin].name, self.absolute-position.x + self.mouse-x,

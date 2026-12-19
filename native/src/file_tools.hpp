@@ -11,8 +11,8 @@ inline int kind(std::string name) {
     static const auto types=[] {
         std::unordered_map<std::string,int> map;
         int index=0;
-        for (auto group:{"jpg jpeg png bmp webp gif tga psd ppm pgm jfif jpe hdr pic","mp4 mkv avi mov flv webm m4v ts 3gp mpg",
-             "mp3 m4a aac wav wma ogg opus flac amr","zip tar gz tgz bz2 xz 7z rar zst jar",
+        for (auto group:{"jpg jpeg png bmp webp heic heif avif gif tga psd ppm pgm jfif jpe hdr pic","mp4 mkv avi mov flv webm m4v ts 3gp mpg mpeg ogv m2ts mts",
+             "mp3 m4a aac wav wma ogg opus flac amr oga aiff ape mka","zip tar gz tgz bz2 xz 7z rar zst jar",
              "apk apks xapk aab","sh bash zsh fish bat cmd ps1 rc",
              "c h cpp hpp cc rs java kt kts swift js jsx tsx py rb php go css html lua smali slint qml",
              "xml json jsonc yml yaml conf ini cfg prop properties toml env plist",

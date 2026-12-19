@@ -196,7 +196,7 @@ if [ -d "$f" ]; then printf dir; elif [ -f "$f" ]; then sha256sum < "$f"; else e
             data.resize(n);
             if (!in.seekg(t.transferred).read(data.data(),n)) throw std::runtime_error("short input");
         } else if (down || !t.peer.empty()) {
-            data=adb::run({"-s",t.device,"exec-out","su -c "+adb::quote(read+" && printf '\\000OK'")},nullptr,nullptr,120,{},&stop);
+            data=adb::run({"-s",t.device,"exec-out",adb::binary_output(read+" && printf '\\000OK'")},nullptr,nullptr,120,{},&stop);
             if (!data.ends_with(std::string_view("\0OK",3))) throw std::runtime_error("interrupted download");
             data.resize(data.size()-3);
             if (data.size()!=n) throw std::runtime_error("short read");

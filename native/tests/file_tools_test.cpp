@@ -1,5 +1,6 @@
 #include "file_tools.hpp"
 #include "jobs.hpp"
+#include "desktop_data.hpp"
 #include "photo_info.hpp"
 #include "preferences.hpp"
 #include "text_pages.hpp"
@@ -31,14 +32,24 @@ int main() try {
         !(Version::parse("3.0.0-beta")<Version::parse("3.0.0")) ||
         Version::parse("3.1.0")<Version::parse("3.0.99") ||
         Version::parse("3.0.1")<Version::parse("v3.0.1+build")) return 10;
-    if (preferences::select_release({{"tag_name","v3.0.0"}}).tag!="-" ||
-        preferences::select_release({{"tag_name","v3.0.1"}}).tag!="v3.0.1") return 18;
+    if (preferences::select_release({{"tag_name","v3.1.0"}}).tag!="-" ||
+        preferences::select_release({{"tag_name","v3.1.1"}}).tag!="v3.1.1") return 18;
     if (!admin::package("com.example.app") || admin::package("a.b; rm")) return 11;
     int enc=4;
     auto blob=files::convert_text("中文",enc,true);
     enc=0;
     if (blob!="\xd6\xd0\xce\xc4" || files::convert_text(blob,enc,false)!="中文" || enc!=4) return 12;
     files::Task job{files::Copy,"test","/src","/dst",{"a","b"}};
+    if(files::kind("a.HEIC")!=1 || files::kind("a.avif")!=1) return 51;
+    files::ThumbCache thumbs(tmp/"thumbs");
+    std::string png="\x89PNG\r\n\x1a\nfixture";
+    thumbs.put("a",png);
+    if(thumbs.get("a")!=png || !thumbs.get("b").empty() || thumbs.trim()!=png.size() || thumbs.trim(0) || !thumbs.get("a").empty()) return 52;
+    files::TrashIndex bins(tmp/"bins");
+    bins.bind("wifi","phone"); bins.record("wifi","/test");
+    if(bins.list("phone").size()!=1) return 53;
+    bins.record("phone","/test",true);
+    if(!bins.list("wifi").empty()) return 54;
     job.transferred=4194304;
     job.stage="/dst/.dny-part.abcdefgh";
     files::Jobs jobs(tmp);

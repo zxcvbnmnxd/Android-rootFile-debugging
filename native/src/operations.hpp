@@ -13,7 +13,7 @@ namespace files {
 enum Action { NewFile=1, NewFolder, Rename, Delete, Copy, Move, Edit, SelectAll, Clear, Save, Upload,
               Discard, Run, Inspect, ReadMode, ChangeMode, Properties = 18, Download, DragOut,
               UploadPrompt, InvertSelection, SelectFiles, SelectFolders, OpenOpposite,
-              MirrorDirectory, SelectExtension, Pack=30, Unpack, Checksum, Search, Results, Digest, Symlink=42, Trash, Restore, Purge, Contents };
+              MirrorDirectory, SelectExtension, Pack=30, Unpack, Checksum, Search, Results, Digest, Symlink=42, Trash, Restore, Purge, Contents, PlayMedia=49 };
 
 inline bool valid_name(const std::string &s) {
     return !s.empty() && s != "." && s != ".." && s.find('/') == s.npos &&
@@ -102,7 +102,7 @@ inline std::string read(const std::string &id, const std::string &path, Task *pr
     if (preview) {
         auto suffix = path.substr(path.find_last_of('.') + 1);
         for (auto &c : suffix) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
-        for (auto fmt : {"png","jpg","jpeg","bmp","gif","webp","psd","tga","ppm","pgm","jfif","jpe","hdr","pic"}) if (suffix == fmt) preview->image_format = fmt;
+        for (auto fmt : {"heic","heif","avif","png","jpg","jpeg","bmp","gif","webp","psd","tga","ppm","pgm","jfif","jpe","hdr","pic"}) if (suffix == fmt) preview->image_format = fmt;
     }
     bool image = preview && !preview->image_format.empty();
     // exec-out keeps LF and CRLF intact on Windows but does not propagate the shell exit code.
@@ -112,7 +112,7 @@ inline std::string read(const std::string &id, const std::string &path, Task *pr
     cmd+="head -c "+std::to_string((image ? image_limit : limit)+1);
     if (!preview || !preview->offset) cmd+=" \"$f\"";
     cmd+=R"( && printf '\000OK')";
-    auto data = adb::run({"-s", id, "exec-out", "su -c " + adb::quote(cmd)});
+    auto data = adb::run({"-s", id, "exec-out", adb::binary_output(cmd)});
     if (!data.ends_with(std::string_view("\0OK", 3))) throw std::runtime_error("read failed");
     data.resize(data.size() - 3);
     if (image) {

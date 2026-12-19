@@ -71,7 +71,7 @@ if [ -d "$f" ]; then echo dir; elif [ -f "$f" ]; then stat -c %s "$f"; else exit
         double speed=received/std::chrono::duration<double>(now-started).count();
         report(int(100.0*received/size),speed,(size-received)/speed);
     };
-    adb::run({"-s",id,"exec-out","su -c " + adb::quote("cat " + q + " && printf '\\000OK'")}, nullptr, &output,0,progress);
+    adb::run({"-s",id,"exec-out",adb::binary_output("cat " + q + " && printf '\\000OK'")}, nullptr, &output,0,progress);
     output.close();
     std::ifstream in(dest,std::ios::binary);
     char marker[3]{};
@@ -87,7 +87,7 @@ inline void download(const Task &task, const std::string &name,const DownloadPro
     auto folder = fs::u8path(task.destination);
     auto target = local_child(folder,name);
     auto src = child(task.folder,name);
-    if (task.action == DragOut) return fetch(task.device,src,target);
+    if (task.action == DragOut) return fetch(task.device,src,target,report);
     auto stage = temporary_folder(folder);
     try {
         fetch(task.device,src,stage/"payload",report);

@@ -1,4 +1,5 @@
 #include <algorithm>
+#include "heif_decode.hpp"
 #include <cmath>
 #include <memory>
 #include <stdexcept>
@@ -31,14 +32,16 @@ std::string resize_png(const std::string &png,double scale,int max_width) {
     auto data=reinterpret_cast<const unsigned char*>(png.data());
     int w=0,h=0;
     const bool webp=png.size()>=12 && png.starts_with("RIFF") && png.compare(8,4,"WEBP")==0;
+    bool heif=png.size()>=12 && png.compare(4,4,"ftyp")==0;
+    using Buffer=std::unique_ptr<unsigned char,decltype(&stbi_image_free)>;
+    Buffer pixels(nullptr,stbi_image_free);
+    if (heif && png.size()<=32*1024*1024) pixels.reset(photo_decode::decode(png,w,h));
     if (!std::isfinite(scale) || scale<0.1 || scale>1 || max_width<1 || png.size()>128*1024*1024 ||
-        !(webp?WebPGetInfo(data,png.size(),&w,&h):stbi_info_from_memory(data,int(png.size()),&w,&h,nullptr)) || w<=0 || h<=0 ||
+        !(pixels || (webp?WebPGetInfo(data,png.size(),&w,&h):stbi_info_from_memory(data,int(png.size()),&w,&h,nullptr))) || w<=0 || h<=0 ||
         int64_t(w)*h>40000000) throw std::runtime_error("Invalid screenshot or scale");
     auto ratio=std::min(scale,double(max_width)/w);
     if (ratio==1 && png.starts_with("\x89PNG")) return png;
     int width=std::max(1,int(std::round(w*ratio))), height=std::max(1,int(std::round(h*ratio)));
-    using Buffer=std::unique_ptr<unsigned char,decltype(&stbi_image_free)>;
-    Buffer pixels(nullptr,stbi_image_free);
     if (webp) {
         size_t bytes=size_t(w)*h*4;
         pixels.reset(static_cast<unsigned char*>(std::malloc(bytes)));
@@ -52,7 +55,7 @@ std::string resize_png(const std::string &png,double scale,int max_width) {
             !WebPAnimDecoderGetNext(decoder.get(),&frame,&timestamp))
             throw std::runtime_error("Cannot decode WebP");
         std::memcpy(pixels.get(),frame,bytes);
-    } else pixels.reset(stbi_load_from_memory(data,int(png.size()),&w,&h,nullptr,4));
+    } else if (!pixels) pixels.reset(stbi_load_from_memory(data,int(png.size()),&w,&h,nullptr,4));
     if (!pixels) throw std::runtime_error("Cannot decode screenshot");
     Buffer resized(stbir_resize_uint8_srgb(pixels.get(),w,h,0,nullptr,width,height,0,STBIR_RGBA),stbi_image_free);
     std::string result;

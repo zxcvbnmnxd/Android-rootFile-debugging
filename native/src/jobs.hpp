@@ -81,18 +81,29 @@ struct TrashIndex {
     fs::path root;
     std::mutex lock;
     std::map<std::string,std::map<std::string,int64_t>> items;
+    std::map<std::string,std::string> aliases;
+    void bind(const std::string &id,const std::string &physical) {
+        std::lock_guard guard(lock);
+        aliases[id]=physical;
+        if (physical!=id && items.contains(id)) {
+            items[physical].insert(items[id].begin(),items[id].end());
+            items.erase(id);
+            try {if(!root.empty()) store_json(root/"trash.json",items);} catch (...) {}
+        }
+    }
     explicit TrashIndex(fs::path p):root(p) {
         try {if (!root.empty()) load_json(root/"trash.json").get_to(items);} catch (...) {}
     }
     void record(const std::string &id,const std::string &path,bool remove=false) {
         std::lock_guard guard(lock);
-        if (remove) items[id].erase(path); else items[id][path]=std::time(nullptr);
+        auto key=aliases.contains(id)?aliases.at(id):id;
+        if (remove) items[key].erase(path); else items[key][path]=std::time(nullptr);
         if (!root.empty()) store_json(root/"trash.json",items);
     }
     std::vector<std::string> list(const std::string &id,bool expired=false) {
         std::lock_guard guard(lock);
         std::vector<std::string> paths;
-        for (auto &[path,time]:items[id]) if (!expired || time<std::time(nullptr)-30*86400) paths.push_back(path);
+        for (auto &[path,time]:items[aliases.contains(id)?aliases.at(id):id]) if (!expired || time<std::time(nullptr)-30*86400) paths.push_back(path);
         return paths;
     }
 };

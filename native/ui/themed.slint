@@ -9,6 +9,7 @@ component Pressable inherits Rectangle {
     out property <bool> pressed: mouse.pressed;
     callback clicked();
     callback step(int);
+    in property <bool> horizontal-steps: false;
     accessible-role: button;
     accessible-enabled: enabled;
     accessible-action-default => { if root.enabled { root.clicked(); } }
@@ -16,6 +17,10 @@ component Pressable inherits Rectangle {
     keyboard := FocusScope {
         enabled: root.enabled;
         key-pressed(event) => {
+            if root.horizontal-steps && (event.text == Key.RightArrow || event.text == Key.LeftArrow) {
+                root.step(event.text == Key.RightArrow ? 1 : -1);
+                return accept;
+            }
             if event.text == Key.DownArrow || event.text == Key.UpArrow {
                 root.step(event.text == Key.DownArrow ? 1 : -1);
                 return accept;
@@ -34,17 +39,83 @@ component Pressable inherits Rectangle {
     }
 }
 
+// Single-selection Material segmented control. One shared outline keeps the
+// internal dividers one pixel wide, including at fractional scale factors.
+export component SegmentedButton inherits Rectangle {
+    in property <[string]> labels;
+    callback select(int);
+    select(i) => { root.current-index = i; }
+    in-out property <int> current-index;
+    in property <bool> enabled: true;
+    height: 40px;
+    horizontal-stretch: 1;
+    border-radius: self.height / 2;
+    border-width: 1px;
+    border-color: Scheme.muted;
+    background: Scheme.surface;
+    Rectangle {
+        x: 1px; y: 1px; width: parent.width - 2px; height: parent.height - 2px;
+        border-radius: self.height / 2;
+        clip: true;
+        for name[i] in root.labels : Pressable {
+            width: parent.width / max(1, root.labels.length);
+            x: i * self.width; y: 0px; height: parent.height;
+            enabled: root.enabled;
+            property <bool> selected: root.current-index == i;
+            property <bool> compact: self.width < 125px;
+            accessible-role: radio-button;
+            accessible-label: name;
+            accessible-checked: self.selected;
+            horizontal-steps: true;
+            clicked => { root.select(i); }
+            step(delta) => {
+                root.select(mod(root.current-index + delta + root.labels.length, root.labels.length));
+            }
+            background: self.selected ? Scheme.selected : Scheme.surface;
+            animate background { duration: 140ms; }
+            Rectangle {
+                background: Scheme.primary;
+                opacity: parent.pressed ? 0.16 : parent.hovered ? 0.08 : 0;
+                animate opacity { duration: 100ms; }
+            }
+            if i > 0 : Rectangle { x: 0px; width: 1px; background: Scheme.muted; }
+            if self.selected : Image {
+                source: @image-url("icons/check.svg");
+                width: parent.compact ? 15px : 18px; height: self.width;
+                x: (parent.width - caption.preferred-width - self.width - 4px) / 2;
+                y: (parent.height - self.height) / 2;
+                colorize: Scheme.on-selected;
+            }
+            caption := Text {
+                text: name;
+                font-size: parent.compact ? 13px : 14px;
+                font-weight: 600;
+                x: parent.selected ? (parent.compact ? 19px : 22px) : 0px;
+                width: parent.width - self.x; height: parent.height;
+                horizontal-alignment: center; vertical-alignment: center;
+                color: parent.selected ? Scheme.on-selected : Scheme.ink;
+            }
+            if self.focused : Rectangle {
+                width: parent.width - 32px; height: 2px; y: parent.height - 4px;
+                background: Scheme.primary;
+            }
+        }
+    }
+}
+
 export component Button inherits Pressable {
     in property <string> text;
     in property <bool> secondary;
     accessible-label: text;
     in property <bool> checked;
-    min-width: max(48px, label.preferred-width + 34px + (root.checked ? 30px : 0px));
+    in property <bool> destructive;
+    in property <bool> truncate-label;
+    min-width: truncate-label ? 48px : max(48px, label.preferred-width + 34px + (root.checked ? 30px : 0px));
     height: 40px;
     border-radius: 20px;
     border-width: self.focused ? 2px : 0px;
     border-color: Scheme.on-selected;
-    background: !self.enabled ? Scheme.line : secondary ? Scheme.selected : Scheme.primary;
+    background: !self.enabled ? Scheme.line : destructive ? (Scheme.dark ? #ffb4ab : #ba1a1a) : secondary ? Scheme.selected : Scheme.primary;
     Rectangle {
         border-radius: 20px;
         background: root.secondary ? Scheme.on-selected : Scheme.surface;
@@ -53,14 +124,17 @@ export component Button inherits Pressable {
     }
     if root.checked : Image {
         source: @image-url("icons/check.svg");
-        x: (root.width - label.preferred-width)/2 - 22px; y: (root.height - self.height)/2;
+        x: (root.width - label.preferred-width - 24px)/2; y: (root.height - self.height)/2;
         width: 18px; height: 18px; colorize: label.color;
     }
     label := Text {
+        x: root.checked ? 24px : root.truncate-label ? 14px : 0px;
+        width: parent.width - self.x - (root.truncate-label ? 14px : 0px);
+        overflow: root.truncate-label ? elide : clip;
         text: root.text;
         font-size: 14px;
         font-weight: 600;
-        color: !root.enabled ? Scheme.muted : root.secondary ? Scheme.on-selected : Scheme.on-primary;
+        color: !root.enabled ? Scheme.muted : root.destructive ? (Scheme.dark ? #690005 : #ffffff) : root.secondary ? Scheme.on-selected : Scheme.on-primary;
         horizontal-alignment: center;
         vertical-alignment: center;
     }

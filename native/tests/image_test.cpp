@@ -3,7 +3,17 @@
 #include <array>
 #include <iostream>
 
-int main() try {
+#include <fstream>
+int main(int argc,char **argv) try {
+    for(int i=1;i<argc;++i) {
+        std::ifstream input(argv[i],std::ios::binary);
+        std::string file{std::istreambuf_iterator<char>(input),{}};
+        for(int width:{140,32768}) {
+            auto out=mcp::resize_png(file,1,width);
+            if(!out.starts_with("\x89PNG") || out.size()<100) return 8;
+            std::cout<<argv[i]<<" max "<<width<<" -> "<<out.size()<<" bytes\n";
+        }
+    }
     using namespace std::literals;
     std::array<uint8_t,8> pixels={200,0,0,255,0,200,0,255};
     uint8_t *encoded=nullptr;

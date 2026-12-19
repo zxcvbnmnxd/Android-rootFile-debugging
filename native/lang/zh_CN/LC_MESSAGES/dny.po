@@ -1351,3 +1351,191 @@ msgstr "单独提取"
 msgctxt "App"
 msgid "File contents · includes large files"
 msgstr "文件内容 · 包含大文件"
+
+msgctxt "App"
+msgid "Cannot play media. Check the connection and desktop player."
+msgstr "无法播放，请检查设备连接和电脑播放器。"
+
+msgctxt "App"
+msgid "Create group"
+msgstr "创建书签组"
+
+msgctxt "App"
+msgid "Group name"
+msgstr "书签组名称"
+
+msgctxt "App"
+msgid "Enter a unique, shorter group name."
+msgstr "请使用简短、非空且不重复的组名。"
+
+msgctxt "App"
+msgid "Create"
+msgstr "创建"
+
+msgctxt "App"
+msgid "Bookmark a folder to save it in Default."
+msgstr "点击目录栏的书签图标，即可保存到默认组。"
+
+msgctxt "App"
+msgid "Edit a bookmark in Default to move it here."
+msgstr "在默认组中编辑书签，选择此组即可移入。"
+
+msgctxt "App"
+msgid "All groups"
+msgstr "全部书签"
+
+msgctxt "App"
+msgid "Path"
+msgstr "路径"
+
+msgctxt "App"
+msgid "Color source"
+msgstr "配色方式"
+
+msgctxt "App"
+msgid "Manual"
+msgstr "手动配色"
+
+msgctxt "App"
+msgid "Monet"
+msgstr "动态莫奈"
+
+msgctxt "App"
+msgid "Appearance"
+msgstr "外观与语言"
+
+msgctxt "App"
+msgid "Updates"
+msgstr "版本更新"
+
+msgctxt "App"
+msgid "Trash"
+msgstr "回收站"
+
+msgctxt "App"
+msgid "Keyboard shortcuts"
+msgstr "快捷键"
+
+msgctxt "App"
+msgid "Basic information"
+msgstr "基本信息"
+
+msgctxt "App"
+msgid "Access and ownership"
+msgstr "权限与归属"
+
+msgctxt "App"
+msgid "Copy all"
+msgstr "复制全部"
+
+msgctxt "App"
+msgid "Selected items"
+msgstr "已选项目数"
+
+msgctxt "App"
+msgid "This removes the selected items from the trash. You cannot undo this."
+msgstr "将从回收站永久删除所选项目，删除后无法恢复。"
+
+msgctxt "InfoRow"
+msgid "Copy"
+msgstr "复制"
+
+msgctxt "App"
+msgid "Text editor"
+msgstr "文本编辑器"
+
+msgctxt "App"
+msgid "Use bundled Lite XL"
+msgstr "使用随附的 Lite XL"
+
+msgctxt "App"
+msgid "Keep Dny open to sync saves. Large files use the read-only preview."
+msgstr "保持 Dny 运行才能同步保存。大文件使用只读预览。"
+
+msgctxt "App"
+msgid "MCP access"
+msgstr "MCP 权限与记录"
+
+msgctxt "App"
+msgid "Back to settings"
+msgstr "返回设置"
+
+msgctxt "App"
+msgid "Call log"
+msgstr "调用记录"
+
+msgctxt "App"
+msgid "Tool permissions"
+msgstr "工具权限"
+
+msgctxt "App"
+msgid "Cannot read policy. All tools blocked."
+msgstr "权限文件读取失败，已阻止全部工具。"
+
+msgctxt "App"
+msgid "Block all"
+msgstr "全部禁用"
+
+msgctxt "App"
+msgid "Allow all"
+msgstr "全部启用"
+
+msgctxt "App"
+msgid "Last 300 calls. No arguments or file contents."
+msgstr "最近 300 次调用，不记录参数和文件内容。"
+
+msgctxt "App"
+msgid "No calls yet"
+msgstr "暂无调用记录"
+
+msgctxt "App"
+msgid "Refresh"
+msgstr "刷新"
+
+msgctxt "App"
+msgid "Permissions and log"
+msgstr "权限与调用记录"
+
+msgctxt "App"
+msgid "Could not measure trash"
+msgstr "无法统计回收站"
+
+msgctxt "App"
+msgid "Media and previews"
+msgstr "播放与预览"
+
+msgctxt "App"
+msgid "System default"
+msgstr "系统默认"
+
+msgctxt "App"
+msgid "Audio player"
+msgstr "音频播放器"
+
+msgctxt "App"
+msgid "Video player"
+msgstr "视频播放器"
+
+msgctxt "App"
+msgid "Custom app"
+msgstr "自定义应用"
+
+msgctxt "App"
+msgid "Absolute path to player"
+msgstr "播放器程序的完整路径"
+
+msgctxt "App"
+msgid "Thumbnail cache"
+msgstr "缩略图缓存"
+
+msgctxt "App"
+msgid "Clear cache"
+msgstr "清理缓存"
+
+msgctxt "App"
+msgid "User"
+msgstr "用户"
+
+msgctxt "App"
+msgid "Browse…"
+msgstr "浏览…"

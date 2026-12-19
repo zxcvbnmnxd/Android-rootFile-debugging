@@ -29,7 +29,7 @@
     {"blocks","分区与挂载状态",""},
     {"packages","列出已安装应用。","filter:s? third_party_only:b? show_path:b?"},
     {"package_info","单个应用的详情：版本、apk 路径、uid、安装/更新时间、权限数。","package:s"},
-    {"processes","进程列表。","filter:s? sort:s? top_n:i?"},
+    {"processes","进程列表。sort: rss/cpu/pid（降序，加 _asc 升序），name/user（升序，加 _desc 降序）。","filter:s? sort:s? top_n:i?"},
     {"net_info","网络信息：IP、路由、监听端口。",""},
     {"dumpsys","直接跑 `dumpsys <service> [args]`，排查窗口/电池/包/网络等系统状态。","service:s args:s?"},
     {"logcat","抓 logcat","lines:i? tag:s? level:s? package:s?"},

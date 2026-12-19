@@ -112,7 +112,7 @@ inline Json device_call(const std::string &id, const std::string &name, const Js
     }
     if (name=="read_file" || name=="read_bytes_b64") {
         auto cap = std::clamp(a.value("max_bytes",name=="read_file"?500000:2000000),1,8000000);
-        auto bytes = adb::run({"-s",id,"exec-out","su -c "+q("head -c "+std::to_string(cap)+" "+f+" && printf '\\000OK'")});
+        auto bytes = adb::run({"-s",id,"exec-out",adb::binary_output("head -c "+std::to_string(cap)+" "+f+" && printf '\\000OK'")});
         require(bytes.ends_with(std::string_view("\0OK",3)),"Read failed");
         bytes.resize(bytes.size()-3);
         if (name=="read_bytes_b64") return httplib::detail::base64_encode(bytes);
@@ -236,9 +236,12 @@ inline Json device_call(const std::string &id, const std::string &name, const Js
     if (name=="package_info") return run("dumpsys package "+q(get("package")));
     if (name=="processes") {
         auto sort=a.value("sort","rss");
-        require(sort=="rss" || sort=="cpu" || sort=="pid");
-        return run(std::string("ps -A -o PID,USER,RSS,%CPU,NAME | sort -nrk")+
-            (sort=="rss"?"3":sort=="cpu"?"4":"1")+match+" | head -n "+std::to_string(std::min(500,a.value("top_n",30))));
+        static const std::map<std::string,std::string> keys={{"rss","-nr -k3,3"},{"cpu","-nr -k4,4"},
+            {"pid","-nr -k1,1"},{"name","-k5,5"},{"user","-k2,2"},{"rss_asc","-n -k3,3"},
+            {"cpu_asc","-n -k4,4"},{"pid_asc","-n -k1,1"},{"name_desc","-r -k5,5"},{"user_desc","-r -k2,2"}};
+        require(keys.contains(sort));
+        return run("ps -A -o PID,USER,RSS,%CPU,NAME | sed '1d'"+match+" | sort "+keys.at(sort)+
+                   " | head -n "+std::to_string(std::clamp(a.value("top_n",30),1,500)));
     }
     if (name=="dumpsys") {
         std::string cmd="dumpsys "+q(get("service"));
