@@ -67,16 +67,45 @@ inline std::string convert_text(std::string data,int &encoding,bool encode) {
     if (codec.converted()!=u.size()) throw std::runtime_error("incomplete UTF16");
     return result;
 }
-inline bool read_page(Task &t,const std::atomic_bool &stop) {
+inline std::string hex_view(const std::string &bytes){
+    constexpr char digits[]="0123456789ABCDEF";
+    std::string out;out.reserve(bytes.size()*3);
+    for(size_t i=0;i<bytes.size();++i){
+        auto b=static_cast<unsigned char>(bytes[i]);
+        if(i)out+=i%16?' ':'\n';
+        out+=digits[b>>4];out+=digits[b&15];
+    }
+    return out;
+}
+inline std::string hex_bytes(const std::string &text,size_t expected){
+    std::string bytes;bytes.reserve(expected);
+    int high=-1;
+    for(unsigned char c:text){
+        if(c==' '||c=='\t'||c=='\n'||c=='\r')continue;
+        int digit=c>='0'&&c<='9'?c-'0':c>='A'&&c<='F'?c-'A'+10:c>='a'&&c<='f'?c-'a'+10:-1;
+        if(digit<0)throw std::runtime_error("invalid hex");
+        if(high<0)high=digit;
+        else{bytes+=char(high*16+digit);high=-1;}
+    }
+    if(high>=0||bytes.size()!=expected)throw std::runtime_error("hex size changed");
+    return bytes;
+}
+inline bool read_page(Task &t,const std::atomic_bool &stop,bool hex_fallback=false) {
     auto path=child(t.folder,t.names.at(0));
     size_t line=1;
     std::string tail;
     while (!stop) {
         t.original=read(t.device,path,&t,true);
         if (!t.image_format.empty()) return true;
-        if (!t.truncated) t.original=convert_text(t.original,t.encoding,false);
-        if (t.original.find('\0')!=t.original.npos) throw std::runtime_error("binary");
-        validate_text(t.original);
+        try {
+            auto decoded=t.truncated?t.original:convert_text(t.original,t.encoding,false);
+            if(decoded.find('\0')!=decoded.npos)throw std::runtime_error("binary");
+            validate_text(decoded);
+            t.original=std::move(decoded);
+        }catch(const std::exception &){
+            if(!hex_fallback||t.truncated||t.jump||!t.argument.empty())throw;
+            t.encoding=5;return true;
+        }
         if (!t.jump && t.argument.empty()) return true;
         t.scanned.push_back(t.offset);
         if (t.jump) {

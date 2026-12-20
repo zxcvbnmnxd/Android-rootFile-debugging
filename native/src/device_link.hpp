@@ -246,10 +246,10 @@ public:
                         }
                         if (!allowRestart && !r.has(peer)) throw OnlyUSB;
                         enable(r,cable,"",profile.port,true,true);
-                    } else if (peer.empty()) {
+                    } else if (peer.empty() || !r.has(peer)) {
                         for (auto &id : r.devices) if (id.ends_with(":"+std::to_string(profile.port)) &&
                             identify(id)==profile.identity && wifi(id)==profile.wifi) {
-                            peer=id; identity=profile.identity; break;
+                            peer=id; identity=profile.identity; retry={}; break;
                         }
                         if (peer.empty() && r.devices.empty()) throw Waiting;
                     }

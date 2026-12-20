@@ -1,22 +1,26 @@
-# 迁移到 Dny 3.1
+# 迁移到 Dny 3.2
 
-## 从 3.0 升级到 3.1
+## 从 3.1 升级
+
+先结束传输并关闭编辑器，备份配置后完整解压到新目录。新旧版本共用配置。请保留旧目录以便回退。新版工作台和权限设置见 [使用指南](GUIDE.md)。
+
+## 从 3.0 升级到 3.2
 
 先结束传输并关闭编辑器和 Dny，备份下方配置目录，再将新包完整解压到新目录。启动并连接原手机，检查书签与目录历史。原配置文件保留，新记录写入 devices 子目录，回退前请备份新记录。播放器和 MCP 权限在所有手机之间共享。
 
-## 从 2.0 升级到 3.1
+## 从 2.0 升级到 3.2
 
 建议把新版解压到新目录，保留原来的 2.0 程序、配置和 MCP 客户端配置。两版可以分别启动，但会操作同一台手机上的真实文件。**退回 2.0 无法撤销手机上的覆盖、移动或删除。** 请先备份重要文件。
 
 ## 1. 选包并启动
 
-从 [GitHub Releases](https://github.com/zxcvbnmnxd/Android-rootFile-debugging/releases/tag/v3.1.1) 下载下方对应平台的文件，核对 SHA256SUMS.txt 后完整解压。
+从 [GitHub Releases](https://github.com/zxcvbnmnxd/Android-rootFile-debugging/releases/tag/v3.2.0) 下载下方对应平台的文件，核对 SHA256SUMS.txt 后完整解压。
 
 | 平台 | 平台包 | 在解压目录中启动 |
 | --- | --- | --- |
-| Windows x64 | `dny-3.1.1-windows-x64.zip` | 双击 `dny.exe` |
-| Linux x64 | `dny-3.1.1-linux-x64.tar.gz` | `./dny` |
-| macOS Apple Silicon | `dny-3.1.1-macos-arm64.tar.gz` | `./dny` |
+| Windows x64 | `dny-3.2.0-windows-x64.zip` | 双击 `dny.exe` |
+| Linux x64 | `dny-3.2.0-linux-x64.tar.gz` | `./dny` |
+| macOS Apple Silicon | `dny-3.2.0-macos-arm64.tar.gz` | `./dny` |
 
 保留程序旁的 Slint 动态库。预编译包无需 Python 和编译器，仍需将 Android SDK Platform-Tools 中的 `adb` 加入应用可用的 `PATH`。Linux 需要图形桌面和 GTK 3，压缩解压另需 `bsdtar`。macOS 包为命令行启动的构建，未做 Apple 公证。Intel Mac 暂无对应构建。
 
@@ -38,7 +42,7 @@
 
 **没有导入时**，检查以下配置目录中是否已有优先级更高的 `bookmarks.json`。查找顺序为配置目录、程序目录、Linux 用户数据目录、包含 `qml_model.py` 的当前工作目录。只导入第一个可用文件。正常退出后，配置目录中出现 `devices/imported` 表示已完成迁移。之后放入另一份 JSON 不会重复导入，也不会恢复主动删除的书签。请勿删除现有书签库来强制重导。
 
-| 平台 | 3.1 配置目录 |
+| 平台 | 3.2 配置目录 |
 | --- | --- |
 | Windows | `%LOCALAPPDATA%\DnyManager` |
 | Linux | `$XDG_CONFIG_HOME/DnyManager`，未设置时为 `~/.config/DnyManager` |
@@ -48,7 +52,7 @@
 
 **只用 USB** 时无需启用局域网。需要拔线时，在「设备」页确认当前局域网可信，启用自动切换，等到提示 USB 和局域网均已核验后再拔线。传统 ADB TCP 流量未加密，退出程序不会关闭手机监听。用完接回 USB，选择「恢复仅 USB」。VPN 或路由器阻止局域网互访时，请使用 USB。
 
-**使用桌面 MCP** 时，先停止 2.0 的服务，避免占用相同端口。在 3.1「设备」页启动服务，客户端继续使用 Streamable HTTP 和 `http://127.0.0.1:8744/mcp`。USB 和局域网共用这个地址。旧的 `/sse` 配置需要改为 `/mcp`。需要控制双栏或书签的客户端请选择此方式。
+**使用桌面 MCP** 时，先停止 2.0 的服务，避免占用相同端口。在 3.2「设备」页启动服务，客户端继续使用 Streamable HTTP 和 `http://127.0.0.1:8744/mcp`。USB 和局域网共用这个地址。旧的 `/sse` 配置需要改为 `/mcp`。需要控制双栏或书签的客户端请选择此方式。
 
 **使用独立 stdio** 时，把原 Python 命令和脚本参数替换为包内 `dny-mcp` 的绝对路径。下面以 Windows 为例，实际目录按解压位置修改。
 
@@ -75,7 +79,7 @@ Linux 和 macOS 使用 `dny-mcp`，无需启动桌面窗口。多设备时将 `a
 
 ### 新版文件操作
 
-桌面文件列表的删除改为移入原目录的隐藏回收站。新删除的项目可从全局回收站批量恢复。旧项目从「更多 → 本目录回收站」恢复，目标同名时先重命名冲突项。MCP 删除和覆盖不经过回收站。升级后可在设置里关闭启动时检查正式版更新，或自定义文件列表快捷键。
+桌面文件列表的删除改为移入原目录的隐藏回收站。新删除的项目可从全局回收站批量恢复。旧项目从「更多 → 本目录回收站」恢复，目标同名时先重命名冲突项。MCP delete_path 删除和受支持的覆盖写入也会保留旧版。升级后可在设置里关闭启动时检查正式版更新，或自定义文件列表快捷键。
 
 ### 版本升级
 

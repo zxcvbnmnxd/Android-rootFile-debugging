@@ -13,7 +13,12 @@
 #include "transfer.hpp"
 #include "jobs.hpp"
 #include "device_admin.hpp"
+#include "app_backup.hpp"
+#include "hub.hpp"
+#include "bridge.hpp"
+#include "logstream.hpp"
 #include "list_channel.hpp"
+#include "live.hpp"
 #include "file_tools.hpp"
 #include "editor.hpp"
 #include "phone_status.hpp"
@@ -230,7 +235,24 @@ std::vector<fs::path> legacy_locations(const char *program) {
 
 int main(int argc, char **argv) {
     const bool mcp_test=argc==2 && std::string_view(argv[1])=="--mcp-test" && std::getenv("DNY_EXPECT_FIXTURE");
+    android_bridge::dex=program_folder(argv[0])/"dny-bridge.dex";
+    int font_step=1,scale_step=0;bool tray=false;
+    if(argc==1)try{
+        auto cfg=files::load_json(settings_file().parent_path()/"display.json");
+        if(cfg.is_object()){
+            font_step=std::clamp(cfg.value("font",1),0,3);scale_step=std::clamp(cfg.value("scale",0),0,5);tray=cfg.value("tray",false);
+            if(scale_step){
+                auto scale=std::to_string(.75+.25*scale_step);
+#ifdef _WIN32
+                _putenv_s("SLINT_SCALE_FACTOR",scale.c_str());
+#else
+                setenv("SLINT_SCALE_FACTOR",scale.c_str(),1);
+#endif
+            }
+        }
+    }catch(...){}
     auto ui = App::create();
+    ui->set_font_step(font_step);ui->set_scale_step(scale_step);ui->set_tray(tray);
 #ifdef _WIN32
     ui->set_code_font("Consolas");
 #elif defined(__APPLE__)
@@ -283,6 +305,7 @@ int main(int argc, char **argv) {
     const bool ui_test = mcp_test || (argc > 1 && std::string_view(argv[1]) == "--ui-test");
     const bool fixture = ui_test && std::getenv("DNY_EXPECT_FIXTURE");
     const auto config = fixture ? files::temporary_folder(fs::temp_directory_path()) / "preferences" : settings_file();
+    const bool first_setup = !fs::exists(config);
     bool monet = !ui_test;
     std::string key_text=preferences::defaults;
     ui->set_auto_update(!ui_test);
@@ -333,6 +356,11 @@ int main(int argc, char **argv) {
         for (size_t i=0;i<bindings.size();++i) if (bindings[i]==key) return codes[i];
         return 0;
     });
+    if(!ui_test) {
+        std::ifstream changelog(program_folder(argv[0])/"CHANGELOG.md",std::ios::binary);
+        std::string notes(std::istreambuf_iterator<char>(changelog),{});
+        if(!notes.empty()&&notes.size()<4194304)ui->set_notes(slint::SharedString(hub::clean(notes)));
+    }
     preferences::Release release;
     std::future<preferences::Release> releases;
     ui->on_check_update([&] {
@@ -390,6 +418,7 @@ int main(int argc, char **argv) {
         using namespace std::chrono_literals;
         if (releases.valid() && releases.wait_for(0ms)==std::future_status::ready) {
             release=releases.get();
+            if(!release.notes.empty())ui->set_notes(slint::SharedString(release.notes));
             auto v=release.tag;
             ui->set_update_state(release.name.empty()?0:1);
             ui->set_latest(slint::SharedString(v.empty()?"!":v));
@@ -466,7 +495,7 @@ done)sh";
     std::future<void> tool_worker;
     std::string screenshot;
     unsigned tool_epoch=0;
-    std::vector<int> rss_history;
+    std::vector<int> rss_history,cpu_history;
     bool live_sample=false;
     struct ToolPage {
         int state=0,option=0,peak=1;
@@ -480,7 +509,7 @@ done)sh";
     int active_tool=0;
     auto reset_tool=[&] {
         ++tool_epoch;
-        rss_history.clear();
+        rss_history.clear();cpu_history.clear();ui->set_proc_cpu(std::make_shared<slint::VectorModel<int>>());
         ui->set_rss(std::make_shared<slint::VectorModel<int>>());
         ui->set_live(false);
         screenshot.clear();
@@ -530,7 +559,9 @@ done)sh";
                 ok=true;
             } catch (const std::exception &e) { std::cerr<<"Device query: "<<e.what()<<'\n'; }
             if (closing->load()) return;
-            slint::invoke_from_event_loop([&,closing,id,epoch,tool,ok,data=std::move(data)]() mutable {
+            std::map<std::string,std::string> icons;
+            if(tool==0 && ok && !ui_test)try{icons=android_bridge::icons(id,data);}catch(...){}
+            slint::invoke_from_event_loop([&,closing,id,epoch,tool,ok,icons=std::move(icons),data=std::move(data)]() mutable {
                 if (closing->load()) return;
                 ui->set_tool_busy(false);
                 if (epoch!=tool_epoch || serial!=id || ui->get_device_index()<0) return;
@@ -550,15 +581,27 @@ done)sh";
                         std::sort(packages.begin(),packages.end(),[](const auto &a,const auto &b) {
                             return std::string_view(a)<std::string_view(b);
                         });
+                        std::vector<slint::Image> art;
+                        for(auto &pkg:packages){
+                            auto &bytes=icons[std::string(pkg)];
+                            if(bytes.empty())art.emplace_back();
+                            else art.emplace_back(slint::Image::load_from_data(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(bytes.data()),bytes.size()),"png"));
+                        }
+                        ui->set_pkg_icons(std::make_shared<slint::VectorModel<slint::Image>>(art));
                         ui->set_package_list(std::make_shared<slint::VectorModel<slint::SharedString>>(packages));
                     }
                     if (tool==1) {
                         std::istringstream input(data);
-                        uint64_t total=0;
+                        uint64_t total=0;double cpu_total=0;
                         for (std::string line;std::getline(input,line);) {
                             std::istringstream fields(line); std::string pid,user; uint64_t kib;
-                            if (fields>>pid>>user>>kib) total+=kib;
+                            double pct=0;
+                            if (fields>>pid>>user>>kib) {total+=kib;if(fields>>pct)cpu_total+=pct;}
                         }
+                        if(cpu_history.size()>=60)cpu_history.erase(cpu_history.begin());
+                        cpu_history.push_back(int(cpu_total+.5));
+                        ui->set_proc_cpu(std::make_shared<slint::VectorModel<int>>(cpu_history));
+                        ui->set_proc_peak(std::max(100,*std::max_element(cpu_history.begin(),cpu_history.end())));
                         if (rss_history.size()>=60) rss_history.erase(rss_history.begin());
                         rss_history.push_back(int(total/1024));
                         ui->set_peak(std::max(1,*std::max_element(rss_history.begin(),rss_history.end())));
@@ -570,10 +613,25 @@ done)sh";
             });
         });
     });
+    hub::Logstream log_stream;
+    slint::Timer log_timer;
+    if(!ui_test)log_timer.start(slint::TimerMode::Repeated,std::chrono::milliseconds(400),[&]{
+        bool active=ui->get_live()&&ui->get_tool_index()==2&&ui->get_page()==6&&ui->get_device_index()>=0;
+        auto text=log_stream.poll(active?serial:"",std::string(ui->get_tool_filter()),std::string(ui->get_log_tag()),ui->get_tool_option());
+        if(!active||text.empty())return;
+        ui->set_tool_output(slint::SharedString(text));ui->set_tool_state(1);
+        std::vector<slint::SharedString> rows;std::vector<int> levels;
+        std::istringstream in(text);
+        for(std::string line;std::getline(in,line);){
+            rows.emplace_back(line);levels.push_back(line.starts_with("E/")||line.starts_with("F/")?2:line.starts_with("W/")?1:line.starts_with("I/")?3:0);
+        }
+        ui->set_log_rows(std::make_shared<slint::VectorModel<slint::SharedString>>(rows));
+        ui->set_log_levels(std::make_shared<slint::VectorModel<int>>(levels));
+    });
     slint::Timer sampling;
     sampling.start(slint::TimerMode::Repeated,std::chrono::milliseconds(1500),[&] {
         int i=ui->get_tool_index();
-        if (!ui->get_live() || ui->get_page()!=6 || (i!=1 && i!=2) || ui->get_tool_busy() ||
+        if (!ui->get_live() || ui->get_page()!=6 || i!=1 || ui->get_tool_busy() ||
             ui->get_transferring() || !std::string_view(ui->get_pending()).empty()) return;
         live_sample=true; ui->invoke_query_tool(i,ui->get_tool_filter()); live_sample=false;
     });
@@ -1045,6 +1103,28 @@ done)sh";
     std::future<void> discovery, transfer;
     link_manager::Link links(config.parent_path()/"trusted-lan");
     bool scanning=false;
+    std::future<void> watch_folder;
+    slint::Timer folder_timer;
+    if(!ui_test)folder_timer.start(slint::TimerMode::Repeated,std::chrono::seconds(3),[&,side=false]()mutable{
+        if(ui->get_page()!=0 || ui->get_editing()||ui->get_viewing()||ui->get_transferring()||ui->get_device_index()<0||
+           !std::string_view(ui->get_pending()).empty()||(watch_folder.valid()&&watch_folder.wait_for(std::chrono::seconds(0))!=std::future_status::ready))return;
+        side=!side;auto &pane=side?left:right;
+        if(pane.busy||pane.rows.size()>3000||std::count(pane.marks.begin(),pane.marks.end(),true)>0)return;
+        watch_folder=std::async(std::launch::async,[&,closing,first=side,id=device(side),path=pane.path,epoch=generation]{
+            try{
+                auto rows=parse_listing(adb::detailed_list(id,path));
+                if(closing->load())return;
+                slint::invoke_from_event_loop([&,closing,first,id,path,epoch,rows=std::move(rows)]()mutable{
+                    if(closing->load()||epoch!=generation||id!=device(first)||ui->get_page()!=0||ui->get_transferring()||!std::string_view(ui->get_pending()).empty())return;
+                    auto &pane=first?left:right;
+                    if(pane.busy||pane.path!=path||std::count(pane.marks.begin(),pane.marks.end(),true)>0)return;
+                    if(std::equal(rows.begin(),rows.end(),pane.rows.begin(),pane.rows.end(),[](auto &a,auto &b){return a.name==b.name&&a.details==b.details&&a.folder==b.folder;}))return;
+                    pane.positions[path]=first?ui->get_left_scroll():ui->get_right_scroll();
+                    cache.clear();publish(first,false,std::move(rows));
+                });
+            }catch(...){}
+        });
+    });
     int queued_action=0;
     std::string queued_device;
     slint::Timer link_timer;
@@ -1452,6 +1532,7 @@ done)sh";
     });
     std::vector<std::string> gallery;
     std::future<void> thumbnails;
+
     auto show_strip=[&] {
         ++photo_epoch;
         ui->set_thumbnails(std::make_shared<slint::VectorModel<slint::Image>>());
@@ -1460,7 +1541,8 @@ done)sh";
         if (at==gallery.end()) return;
         int index=int(at-gallery.begin());
         std::vector<std::pair<int,std::string>> nearby;
-        for (int i=std::max(0,index-3);i<std::min(index+4,int(gallery.size()));++i)
+        int start=std::max(0,index-3);
+        for (int i=start;i<std::min(index+4,int(gallery.size()));++i)
             nearby.emplace_back(i-index,files::child(editor.folder,gallery[i]));
         auto epoch=photo_epoch.load();
         std::map<std::string,std::string> stamps;
@@ -1499,15 +1581,34 @@ done)sh";
         });
     };
     ui->on_close_image([&] { ++photo_epoch; ui->set_exif_details(""); ui->set_exif(""); ui->set_viewing(false); ui->set_photo(slint::Image()); });
+    Live live;
     auto available = [&] {
         return ui->get_device_index() >= 0 && !ui->get_link_busy() && !ui->get_viewing() && !ui->get_transferring() &&
                std::string_view(ui->get_pending()).empty() && !left.busy && !right.busy;
     };
     auto storage=ui_test ? fs::path{} : config.parent_path();
     files::Jobs jobs(storage);
-    bool restoring=false;
+    bool restoring=false,auto_resume=false;
+    auto bind_job=[&](files::Task &t){
+        auto match=[&](std::string &id,std::string &saved){
+            if(id.empty())return false;
+            if(saved.empty()){
+                if(!attached(id))return false;
+                saved=key(id);
+            }
+            for(auto &candidate:{serial,second})if(!candidate.empty()&&identities.contains(candidate)&&key(candidate)==saved){
+                id=candidate;return true;
+            }
+            return ui_test&&attached(id);
+        };
+        return match(t.device,t.source_id)&&(t.peer.empty()||match(t.peer,t.target_id));
+    };
     if (!ui_test) try {
         remaining=files::resume(files::load_json(storage/"active.json"));
+        auto_resume=!remaining.cancelled&&!remaining.overwrite && remaining.action!=files::Move &&
+            (!remaining.stage.empty()||!remaining.tree.empty()) && !remaining.source_id.empty() &&
+            remaining.source_id.find(':')==std::string::npos && remaining.target_id.find(':')==std::string::npos;
+        remaining.overwrite=false;
         ui->set_can_retry(true);
     } catch (...) {}
     auto expiry=storage/"trash-clean.json";
@@ -1561,9 +1662,11 @@ done)sh";
                     jobs.queue.push_back(remaining);
                     if (!save_queue()) { jobs.queue.pop_back(); status(3); return; }
                 }
+                if(!ui_test&&!bind_job(job)){jobs.run=false;status(3);return;}
+                job.cancelled=false;
                 jobs.checkpoint(job,0);
             } catch (...) { status(3); jobs.run=false; return; }
-            pairInterrupted=false; wait_peer=false; restoring=false; remaining={}; ui->set_can_retry(false);
+            auto_resume=false; pairInterrupted=false; wait_peer=false; restoring=false; remaining={}; ui->set_can_retry(false);
         }
         ui->set_transferring(true);
         ui->set_total(job.action==files::Pack ? 1 : int(job.names.size()));
@@ -1586,7 +1689,11 @@ done)sh";
                     task.password.clear();
                     done=task.names.size();
                 } else if (task.action==files::Search) {
-                    task.details=files::search(task,&stop_batch);
+                    task.details=files::search(task,&stop_batch,[&,closing](size_t count,const std::string &path){
+                        slint::invoke_from_event_loop([&,closing,count,path]{
+                            if(!closing->load() && ui->get_searching())ui->set_current(slint::SharedString(std::to_string(count)+"   "+path));
+                        });
+                    });
                     done=1;
                 } else if (task.action==files::Trash) {
                     if (task.argument=="global") task.details=trash.list(task.device);
@@ -1613,7 +1720,7 @@ done)sh";
                         ui->set_current(slint::SharedString(name));
                     });
                     auto progress=[&, closing](int percent,double speed,double seconds) {
-                        if (resumable && !task.stage.empty()) jobs.checkpoint(task,done);
+                        if (resumable && (!task.stage.empty() || !task.tree.empty())) jobs.checkpoint(task,done);
                         std::ostringstream rate;
                         rate<<std::fixed<<std::setprecision(1);
                         if (speed>=1048576) rate<<speed/1048576<<" MiB/s";
@@ -1635,7 +1742,7 @@ done)sh";
                     } else if (task.action == files::Edit)
                     {
                         if (external_edit && files::kind(name)!=1) editor_identity=lite::identity(task.device);
-                        if (!files::read_page(task,stop_batch)) {
+                        if (!files::read_page(task,stop_batch,!editor_identity.empty())) {
                             task.match=std::string::npos;
                             break;
                         }
@@ -1651,6 +1758,7 @@ done)sh";
                     else if (resumable) {
                         for (int retry=0;;++retry) {
                             try {
+                                task.backup=[&,id=task.peer.empty()?task.device:task.peer](auto p){trash.record(id,p);};
                                 files::stream_file(task,name,progress,stop_batch,paused,[&](auto path){trash.record(task.device,path);});
                                 break;
                             } catch (const std::exception &) {
@@ -1680,6 +1788,9 @@ done)sh";
             } catch (const std::exception &e) { std::cerr << e.what() << '\n'; }
             if (closing->load()) return;
             stopped=stop_batch.load();
+            if(resumable && stopped && done<task.names.size()){
+                task.cancelled=true;try{jobs.checkpoint(task,done);}catch(...){}
+            }
             slint::invoke_from_event_loop([&, done, closing, resumable, stopped, editor_identity=std::move(editor_identity), task=std::move(task)]() mutable {
                 if (closing->load()) return;
                 ui->set_completed(int(done));
@@ -1700,6 +1811,7 @@ done)sh";
                     remaining.names.erase(remaining.names.begin(),remaining.names.begin()+done);
                     if (task.action==files::Upload)
                         remaining.details.erase(remaining.details.begin(),remaining.details.begin()+done);
+                    auto_resume=!stopped&&!task.overwrite&&task.action!=files::Move&&ui->get_device_index()<0&&task.source_id.find(':')==std::string::npos&&task.target_id.find(':')==std::string::npos;
                     remaining.overwrite=false;
                     remaining.from_clipboard=false;
                     std::erase_if(remaining.renamed,[&](const auto &pair) {
@@ -1722,6 +1834,8 @@ done)sh";
                         ui->set_pending(slint::SharedString(job.folder));
                     } else {
                         job.action=files::Digest;
+                        std::vector<slint::SharedString> digests{slint::SharedString(job.argument.substr(4,32)),slint::SharedString(job.argument.substr(job.argument.size()-64))};
+                        ui->set_details(std::make_shared<slint::VectorModel<slint::SharedString>>(digests));
                         ui->set_pending(slint::SharedString(job.argument));
                     }
                     ui->set_operation(job.action);
@@ -1818,6 +1932,7 @@ done)sh";
                                 appearance << " " << int(c.red()) << " " << int(c.green()) << " " << int(c.blue());
                             if (bridge.open(task,editor_identity,appearance.str())) return;
                         }
+                        if(task.encoding==5){status(7);return;}
                         if (!ui->get_editing()) { pages={0}; ui->set_needle(""); ui->set_replacement(""); }
                         if (!task.scanned.empty() && !task.scanned.front()) pages=task.scanned;
                         else if (task.offset>pages.back()) pages.push_back(task.offset);
@@ -1829,7 +1944,7 @@ done)sh";
                         find.reset();
                         editor=std::move(task);
                         ui->set_editor_path(slint::SharedString(files::child(editor.folder, editor.names.front())));
-                        ui->set_readonly(editor.truncated);
+                        ui->set_chunk_edit(false);ui->set_readonly(editor.truncated);
                         before_edit=editor.original;
                         ui->set_draft(slint::SharedString(editor.original));
                         ui->set_editing(true);
@@ -1855,7 +1970,7 @@ done)sh";
     };
     ui->on_find_text([&](int mode) {
         if (!available() || !ui->get_editing()) return;
-        if (!editor.truncated) { if (mode!=3) find.run(*ui,mode); return; }
+        if (!editor.truncated || ui->get_chunk_edit()) { if (mode!=3) find.run(*ui,mode); return; }
         job={files::Edit,editor.device,editor.folder,editor.folder,editor.names};
         if (mode==3) {
             auto line=std::string(ui->get_jump_line());
@@ -1916,6 +2031,10 @@ done)sh";
         if (!available() || ui->get_editing() || serial.empty() ||
             (first ? ui->get_left_failed() : ui->get_right_failed())) return false;
         auto paths=data.file_paths();
+        if(paths && paths->size()==1 && (paths->front().extension()==".apk" || paths->front().extension()==".APK") && device(first)==serial) {
+            ui->invoke_admin(60,slint::SharedString(utf8(paths->front())),ui->get_language()?"Install APK":"安装 APK");
+            return true;
+        }
         if (paths && prepare_upload(device(first),first ? left.path : right.path,*paths)) return true;
         status(5);
         return false;
@@ -2021,14 +2140,7 @@ done)sh";
             job.action=files::Trash; job.argument=action==48?"global":"local";
             ui->set_global_bin(action==48); job.names={"."}; execute(); return;
         }
-        if (action==47) {
-            std::string message;
-            for (auto &entry:jobs.queue)
-                message+=entry.device+"  "+entry.names.front()+"  × "+std::to_string(entry.names.size())+
-                         " → "+entry.peer+" "+(entry.action==files::Upload?entry.folder:entry.destination)+"\n";
-            if (message.empty()) message=ui->get_language()?"Queue empty":"队列为空";
-            prompt(message); return;
-        }
+        if (action==47) {ui->set_page(8);ui->set_station(0);return;}
         if (action==files::Search) {
             ui->set_regex(false);
             search_left=first;
@@ -2102,6 +2214,12 @@ done)sh";
             return;
         }
         if (action==files::Edit && job.names.size()==1 && folders.empty() && media::playable(job.names.front())) {
+            auto kind=files::kind(job.names.front());
+            int mode=kind==3?ui->get_audio_player():kind==2?ui->get_video_player():0;
+            if(!ui_test && mode>=1 && mode<=3)try{
+                auto url=live.stream(job.device,files::child(job.folder,job.names.front()));
+                if(!url.empty() && media::launch_player(fs::u8path(url),mode,"",true)){status(0);return;}
+            }catch(...){}
             job.action=files::PlayMedia; job.destination.clear(); execute(); return;
         }
         if (action==files::Edit) {
@@ -2182,9 +2300,15 @@ done)sh";
         return slint::CloseRequestResponse::KeepWindowShown;
     });
     ui->on_save_text([&](slint::SharedString value) {
-        if (!available() || editor.truncated || !ui->get_editing() || !attached(editor.device)) return;
+        if (!available() || !ui->get_editing() || !attached(editor.device)) return;
         job = editor;
         job.action = files::Save;
+        job.backup=[&,id=editor.device](auto path){trash.record(id,path);};
+        if(editor.truncated){
+            job.argument=std::string(value);
+            prompt(files::child(job.folder,job.names.front())+"    @ "+std::to_string(editor.offset));
+            return;
+        }
         auto encoding=ui->get_encoding();
         try {
             job.original=files::convert_text(editor.original,job.encoding,true);
@@ -2271,6 +2395,7 @@ done)sh";
     });
     ui->on_enqueue([&] {
         if (!files::transferable(job.action) || job.overwrite || job.names.empty() || restoring) return;
+        if(!ui_test&&!bind_job(job)){status(3);return;}
         jobs.queue.push_back(job);
         if (save_queue()) ui->set_pending(""); else jobs.queue.pop_back();
     });
@@ -2278,11 +2403,20 @@ done)sh";
         if (job.action!=47 || jobs.queue.empty()) return;
         jobs.queue.erase(jobs.queue.begin()); save_queue(); ui->set_pending("");
     });
+#include "hub.inc"
     slint::Timer queue_timer;
     std::future<void> cleanup_worker;
     std::map<std::string,Clock::time_point> cleaned;
     queue_timer.start(slint::TimerMode::Repeated,std::chrono::milliseconds(600),[&] {
         if (ui_test || !available() || ui->get_editing()) return;
+        if(!remaining.names.empty()){
+            bool ready=bind_job(remaining);
+            ui->set_can_retry(ready);
+            if(!ready&&(auto_resume||wait_peer))return;
+        }
+        if(auto_resume && !remaining.names.empty() && attached(remaining.device) && (remaining.peer.empty()||attached(remaining.peer))) {
+            auto_resume=false; restoring=true;job=remaining;execute();return;
+        }
         if (wait_peer && !pairMissing && !peerOffline && ui->get_device_index()>=0 &&
             attached(remaining.device) && attached(remaining.peer) && !remaining.names.empty()) {
             if (review_peer) {
@@ -2297,7 +2431,7 @@ done)sh";
         if (jobs.run) {
             if (jobs.queue.empty()) { jobs.run=false; return; }
             auto &next=jobs.queue.front();
-            if (!attached(next.device) || (!next.peer.empty() && !attached(next.peer))) { jobs.run=false; status(3); return; }
+            if(!bind_job(next))return;
             if (!next.peer.empty() && pairMissing) return;
             job=next; restoring=false;
             execute();
@@ -2319,10 +2453,44 @@ done)sh";
             } catch (...) {}
         });
     });
+    fs::path installed,previous,program=program_folder(argv[0])/
+#ifdef _WIN32
+        "dny.exe";
+#else
+        "dny";
+#endif
+    if(!ui_test)try{
+        auto prior=files::load_json(storage/"previous.json");
+        if(prior.is_string()){
+            previous=fs::u8path(prior.get<std::string>());
+            ui->set_rollback(previous!=program&&previous.filename()==program.filename()&&fs::is_regular_file(previous));
+        }
+    }catch(...){}
+    ui->on_display_settings([&](int action){
+        if(ui_test)return;
+        try{
+            files::store_json(storage/"display.json",{{"font",ui->get_font_step()},{"scale",ui->get_scale_step()},{"tray",ui->get_tray()}});
+#ifdef _WIN32
+            if(drop)drop->enable_tray(ui->get_tray());
+#endif
+            if(!action)return;
+            if(ui->get_transferring()||ui->get_editing()||ui->get_admin_busy()||jobs.run){status(3);return;}
+            auto exe=action==1?program:action==2?installed:previous;
+            if(exe.filename()!=program.filename()||!fs::is_regular_file(exe)||!exe.is_absolute()){status(3);return;}
+            if(action!=1)files::store_json(storage/"previous.json",utf8(program));
+            persist_profiles();save_settings();
+#ifdef _WIN32
+            if(reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr,L"open",exe.c_str(),nullptr,exe.parent_path().c_str(),SW_SHOWNORMAL))<=32){status(3);return;}
+#else
+            if(!terminal::launch({exe.string()})){status(3);return;}
+#endif
+            slint::quit_event_loop();
+        }catch(...){status(3);}
+    });
     std::future<void> admin_worker;
     ui->on_admin([&](int op,slint::SharedString value,slint::SharedString title) {
-        if (op<60 || op>68 || ui->get_admin_busy() || ui->get_transferring() || ui->get_tool_busy() ||
-            !std::string_view(ui->get_pending()).empty() || (op<67 && (serial.empty() || ui->get_device_index()<0))) return;
+        if (op<60 || op>70 || ui->get_admin_busy() || ui->get_transferring() || ui->get_tool_busy() ||
+            !std::string_view(ui->get_pending()).empty() || ((op<67||op>68) && (serial.empty() || ui->get_device_index()<0))) return;
         ui->set_live(false);
         job={op,serial};
         job.argument=std::string(value);
@@ -2337,20 +2505,21 @@ done)sh";
         if (op==66) job.original=std::string(ui->get_tool_output());
         ui->set_admin_title(title);
         ui->set_operation(op);
-        ui->set_pending(slint::SharedString(op>=67?release.name:serial+"\n"+job.argument+
-            (op==65?"  "+job.original:"")));
+        ui->set_pending(slint::SharedString((op==67||op==68)?release.name:serial+"\n"+job.argument+
+            (op==65?"  "+job.original:op>=69?(ui->get_language()?"\nStops app. Restoring replaces files, databases and shared_prefs.":"\n将强制停止应用。恢复会替换 files、databases 和 shared_prefs。"):"")));
     });
     ui->on_confirm([&](bool confirmed) {
         if (std::string_view(ui->get_pending()).empty()) return;
-        if (job.action>=60 && job.action<=68) {
+        if (job.action>=60 && job.action<=70) {
             ui->set_pending("");
-            if (!confirmed || ui_test || ui->get_admin_busy() || (job.action<67 && (job.device!=serial || ui->get_device_index()<0))) return;
+            if (!confirmed || ui_test || ui->get_admin_busy() || ((job.action<67||job.action>68) && (job.device!=serial || ui->get_device_index()<0))) return;
             ui->set_admin_busy(true);
             ui->set_admin_status("…");
             admin_worker=std::async(std::launch::async,[&,closing,task=job,r=release] {
                 std::string message;
                 try {
-                    if (task.action>=67) message=preferences::update(r,storage,task.action==68);
+                    if(task.action==69||task.action==70) message=admin::app_data(task.action,task.device,task.argument);
+                    else if (task.action>=67) message=preferences::update(r,storage,task.action==68);
                     else if (task.action==66) {
                         auto out=download_folder()/("Dny-logcat-"+std::to_string(std::chrono::system_clock::now().time_since_epoch().count())+".txt");
                         std::ofstream stream(out,std::ios::binary);
@@ -2363,9 +2532,10 @@ done)sh";
                 slint::invoke_from_event_loop([&,closing,op=task.action,id=task.device,message] {
                     if (closing->load()) return;
                     ui->set_admin_busy(false);
-                    if (id!=serial && op<67) return;
+                    if (id!=serial && (op<67||op>68)) return;
                     ui->set_admin_status(slint::SharedString(message.empty()?(ui->get_language()?"Operation failed":"操作失败，请检查文件、权限和设备"):message));
-                    if (!message.empty() && op>=67) ui->set_update_state(op==67?2:3);
+                    if(!message.empty()&&op==68){installed=fs::u8path(message);ui->set_upgraded(true);}
+                    if (!message.empty() && (op==67||op==68)) ui->set_update_state(op==67?2:3);
                     if (!message.empty() && op<=65 && ui->get_page()==6)
                         ui->invoke_query_tool(ui->get_tool_index(),ui->get_tool_filter());
                 });
@@ -2393,6 +2563,7 @@ done)sh";
                 if (job.action==files::Pack && !job.password.empty() && !lower.ends_with(".zip")) { status(18); return; }
             }
             job.search_contents=job.action==files::Search && ui->get_search_contents();
+            job.indexed=ui->get_indexed();
             job.regex=job.action==files::Search && ui->get_regex();
             bool valid=job.search_contents || job.regex ? !job.argument.empty() && job.argument.size()<=4096 &&
                 job.argument.find_first_of("\r\n")==std::string::npos : files::valid_name(job.argument);
@@ -2443,12 +2614,17 @@ done)sh";
         auto hwnd = ui->window().win32_hwnd();
         if (!hwnd) return;
         attach.stop();
+        ui->set_has_tray(true);
         drop = std::make_unique<FileDrop>(hwnd, [&](int x, int y, std::vector<fs::path> paths) {
             float scale = ui->window().scale_factor();
             int pane = ui->invoke_pane_at(x / scale, y / scale);
             if (!available()) return;
+            if(pane && paths.size()==1 && (paths.front().extension()==".apk"||paths.front().extension()==".APK") && device(pane==1)==serial){
+                ui->invoke_admin(60,slint::SharedString(utf8(paths.front())),ui->get_language()?"Install APK":"安装 APK");return;
+            }
             if (!pane || !prepare_upload(device(pane==1),pane == 1 ? left.path : right.path,paths)) status(5);
         });
+        drop->enable_tray(ui->get_tray());
     });
 #endif
     bool test_passed = false;
@@ -2755,7 +2931,19 @@ done)sh";
                     ui->set_filename("relative");
                     ui->invoke_confirm(true);
                     test_passed &= ui->get_status()==18 && !ui->get_transferring();
-                    ui->invoke_confirm(false);
+                    {
+                        auto &w=ui->window();
+                        w.take_snapshot();
+                        auto click=[&](float x,float y){
+                            auto point=slint::LogicalPosition({x,y});
+                            w.dispatch_pointer_press_event(point,slint::PointerEventButton::Left);
+                            w.dispatch_pointer_release_event(point,slint::PointerEventButton::Left);
+                        };
+                        click(w.size().width/w.scale_factor()/2,w.size().height/w.scale_factor()/2-40);
+                        test_passed &= !std::string_view(ui->get_pending()).empty();
+                        click(20,20);
+                        test_passed &= std::string_view(ui->get_pending()).empty() && !ui->get_transferring();
+                    }
                     ui->invoke_command(true,files::Clear);
                     status(0);
                     ui->set_page(6);
@@ -2948,6 +3136,14 @@ done)sh";
             if (argc>3 && std::string_view(argv[3])=="symlink") {
                 ui->invoke_pick(true,2,0);
                 ui->invoke_command(true,files::Symlink);
+                ui->set_filename("/sdcard/Download/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/visible-end.txt");
+                auto &w=ui->window();
+                w.take_snapshot();
+                auto at=slint::LogicalPosition({490,446});
+                w.dispatch_pointer_press_event(at,slint::PointerEventButton::Left);
+                w.dispatch_pointer_release_event(at,slint::PointerEventButton::Left);
+                w.dispatch_key_press_event(slint::platform::key_codes::End);
+                w.dispatch_key_release_event(slint::platform::key_codes::End);
             }
             if (argc>3 && std::string_view(argv[3])=="processes" && serial=="ci-phone") {
                 ui->set_page(6);ui->set_tool_index(1);
@@ -2977,12 +3173,30 @@ done)sh";
                 }
                 if (ui->get_tool_busy() && attempts<60) return;
             }
+            if(argc>3 && std::string_view(argv[3])=="packages-scroll"){
+                ui->set_page(6);ui->set_tool_index(0);ui->set_tool_state(1);
+                std::vector<slint::SharedString> rows;
+                for(int i=0;i<40;++i)rows.emplace_back("com.example.test"+std::to_string(i));
+                ui->set_package_list(std::make_shared<slint::VectorModel<slint::SharedString>>(rows));
+                auto &w=ui->window();
+                w.take_snapshot();
+                auto start=slint::LogicalPosition({280,550});
+                w.dispatch_pointer_press_event(start,slint::PointerEventButton::Left);
+                for(int y=540;y>=406;y-=10)w.dispatch_pointer_move_event(slint::LogicalPosition({280,float(y)}));
+                w.dispatch_pointer_release_event(slint::LogicalPosition({280,410}),slint::PointerEventButton::Left);
+            }
+            if(argc>3 && std::string_view(argv[3])=="terminal"){ui->set_page(8);ui->set_station(1);}
+            if(argc>3 && std::string_view(argv[3])=="digest"){
+                ui->set_operation(35);
+                ui->set_pending("digest");
+                ui->set_details(std::make_shared<slint::VectorModel<slint::SharedString>>(std::vector<slint::SharedString>{slint::SharedString(std::string(32,'a')),slint::SharedString(std::string(64,'b'))}));
+            }
             if (argc>3 && std::string_view(argv[3])=="more") {
                 auto &w=ui->window();
                 auto point=slint::LogicalPosition({220,344});
                 w.dispatch_pointer_press_event(point,slint::PointerEventButton::Right);
                 w.dispatch_pointer_release_event(point,slint::PointerEventButton::Right);
-                auto more=slint::LogicalPosition({265,555});
+                auto more=slint::LogicalPosition({265,573});
                 w.dispatch_pointer_press_event(more,slint::PointerEventButton::Left);
                 w.dispatch_pointer_release_event(more,slint::PointerEventButton::Left);
             }
@@ -3278,6 +3492,8 @@ done)sh";
 #endif
     host.stop();
     closing->store(true);
+    if(report.valid())report.wait();
+    if(watch_folder.valid())watch_folder.wait();
     stop_wallpaper=true; if (wallpaper.valid()) wallpaper.wait();
     if (discovery.valid()) discovery.wait();
     if (transfer.valid()) transfer.wait();

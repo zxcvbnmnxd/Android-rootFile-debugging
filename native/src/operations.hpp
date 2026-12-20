@@ -37,6 +37,7 @@ struct Task {
     bool overwrite=false;
     bool from_clipboard=false;
     bool search_contents=false;
+    bool indexed=false;
     size_t offset=0;
     bool has_more=false;
     bool recursive=false, regex=false;
@@ -47,6 +48,9 @@ struct Task {
     int encoding=0;
     size_t jump=0,match=0;
     std::vector<size_t> scanned;
+    std::string tree,partial,source_id,target_id;
+    bool cancelled=false;
+    std::function<void(std::string)> backup;
     const std::string &target_name(const std::string &name) const {
         auto it = renamed.find(name);
         return it == renamed.end() ? name : it->second;
@@ -78,7 +82,7 @@ inline void plan_names(Task &task, const std::set<std::string> &existing,
 }
 
 inline constexpr size_t limit = 4 * 1024 * 1024;
-inline constexpr size_t image_limit = 32 * 1024 * 1024;
+inline constexpr size_t image_limit = 96 * 1024 * 1024;
 
 inline void validate_text(const std::string &result) {
     // Do not pass invalid text bytes or embedded NULs to the UI.
@@ -158,6 +162,36 @@ inline std::string shell_input(std::string_view data) {
 }
 
 inline void save(const Task &task, const std::string &path) {
+    if(task.truncated){
+        Task page=task;
+        if(task.argument.size()>limit || read(task.device,path,&page)!=task.original)
+            throw std::runtime_error("page changed");
+        auto script="f="+adb::quote(path)+"; dir="+adb::quote(task.folder)+"; begin="+std::to_string(task.offset)+
+            "; bytes="+std::to_string(task.original.size())+"; input="+std::to_string(task.argument.size())+R"sh(
+set -e
+[ -f "$f" ] && [ ! -L "$f" ] || exit 1
+stamp=$(stat -c '%i:%s:%y' "$f")
+size=$(stat -c %s "$f")
+tmp=$(mktemp "$dir/.dny-edit.XXXXXXXX")
+trap 'rm -f "$tmp"' EXIT
+cp -p "$f" "$tmp"
+head -c "$begin" "$f" > "$tmp"
+base64 -d >> "$tmp"
+tail -c "+$((begin+bytes+1))" "$f" >> "$tmp"
+[ "$(stat -c %s "$tmp")" -eq "$((size+input-bytes))" ]
+[ "$(stat -c '%i:%s:%y' "$f")" = "$stamp" ]
+cd "$dir"
+bin=$(mktemp -d .dny-trash.XXXXXXXX)
+old="$bin/${f##*/}"
+mv -nT "$f" "$old"
+if ! mv -nT "$tmp" "$f" || [ -e "$tmp" ]; then mv -nT "$old" "$f";exit 1;fi
+printf '%s' "$bin"
+)sh";
+        auto data=shell_input(task.argument);
+        auto bin=adb::run({"-s",task.device,"shell","-T","su -c "+adb::quote(script)},&data);
+        if(task.backup && bin.size()==19 && bin.starts_with(".dny-trash."))task.backup(child(child(task.folder,bin),task.names.front()));
+        return;
+    }
     if (task.argument.size() > limit || read(task.device, path,nullptr,true) != task.original)
         throw std::runtime_error("file changed or too large");
     // Keep the original intact if writing fails or the transport ends early.
@@ -170,9 +204,20 @@ trap 'rm -f "$tmp"' EXIT
 cp -p "$f" "$tmp"
 base64 -d > "$tmp"
 [ "$(stat -c %s "$tmp")" = "$expected" ] || exit 1
-mv -f "$tmp" "$f")sh";
+)sh";
+    if(task.backup)script+=R"sh(
+cd "$dir"
+bin=$(mktemp -d .dny-trash.XXXXXXXX)
+old="$bin/${f##*/}"
+mv -nT "$f" "$old"
+if ! mv -nT "$tmp" "$f" || [ -e "$tmp" ];then mv -nT "$old" "$f";exit 1;fi
+printf '%s' "$bin"
+)sh";
+    else script+=R"sh(mv -f "$tmp" "$f")sh";
     auto encoded=shell_input(task.argument);
-    adb::run({"-s", task.device, "shell", "-T", "su -c " + adb::quote(script)}, &encoded);
+    auto bin=adb::run({"-s", task.device, "shell", "-T", "su -c " + adb::quote(script)}, &encoded);
+    if(task.backup && bin.size()==19 && bin.starts_with(".dny-trash.") && valid_name(bin))
+        task.backup(child(child(task.folder,bin),path.substr(path.rfind('/')+1)));
 }
 
 inline bool valid_mode(const std::string &mode) {
@@ -240,6 +285,39 @@ fi)sh");
     } else throw std::runtime_error("Unexpected merge result");
 }
 
+// Assemble replacements beside the target. The old tree stays intact until commit.
+inline void replace_entry(const std::string &id,const std::string &src,const std::string &dst,
+                          const std::function<void(std::string)> &record){
+    auto slash=dst.rfind('/');
+    auto dir=slash?dst.substr(0,slash):"/", leaf=dst.substr(slash+1);
+    if(!valid_name(leaf)) throw std::runtime_error("invalid replacement");
+    auto q=adb::quote;
+    auto vars="s="+q(src)+"; d="+q(dst)+"; p="+q(dir)+"; ";
+    auto tag=adb::root(id,vars+R"sh(
+[ ! -L "$s" ] && [ ! -L "$d" ] || exit 1
+a=$(realpath "$s") && b=$(realpath "$d") || exit 1
+case "$a/" in "$b/"*) exit 1;; esac
+case "$b/" in "$a/"*) exit 1;; esac
+[ "$(stat -c '%d:%i' "$s")" != "$(stat -c '%d:%i' "$d")" ] || exit 1
+if [ -d "$d" ]; then [ -d "$s" ] || exit 1; else [ -f "$d" ] && [ -f "$s" ] || exit 1; fi
+cd "$p" && mktemp -d .dny-trash.XXXXXXXX)sh");
+    while(tag.ends_with('\n')||tag.ends_with('\r'))tag.pop_back();
+    if(tag.size()!=19||!tag.starts_with(".dny-trash.")||!valid_name(tag))throw std::runtime_error("invalid backup");
+    auto bin=child(dir,tag),old=child(bin,leaf),fresh=child(bin,leaf=="new"?"new2":"new");
+    try{
+        adb::root(id,vars+"if [ -d \"$d\" ]; then cp -a \"$d\" "+q(fresh)+"; fi");
+        Task clone{Copy,id};
+        merge_entry(clone,src,fresh);
+        record(old);
+        adb::root(id,vars+"old="+q(old)+"; new="+q(fresh)+R"sh(
+[ ! -L "$d" ] && mv -nT "$d" "$old" && [ ! -e "$d" ] || exit 1
+if mv -nT "$new" "$d" && [ ! -e "$new" ]; then exit 0; fi
+mv -nT "$old" "$d"; exit 1)sh");
+    }catch(...){
+        try{adb::root(id,"[ ! -L "+q(bin)+" ] && rm -rf "+q(fresh)+"; rmdir "+q(bin)+" 2>/dev/null || :");}catch(...){}
+        throw;
+    }
+}
 inline std::vector<std::string> trash_entries(const Task &t) {
     auto data=adb::root(t.device,"cd "+adb::quote(t.folder)+R"sh( || exit 1
 for d in .dny-trash.????????; do

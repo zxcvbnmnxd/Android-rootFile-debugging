@@ -41,11 +41,25 @@ inline const std::vector<std::pair<std::string,std::string>> &tools() {
     }();
     return list;
 }
+inline bool safe(const std::string &name) {
+    static const std::set<std::string> reads={"device_info","list_dir","read_file","find_files","file_info","exists","hash_file","du","tree","read_bytes_b64","read_file_range","tail_file","grep_content","count_lines","device_status","blocks","packages","package_info","processes","net_info","logcat","screenshot","ui_panels","ui_memory","ui_bookmarks","ui_history","ui_mcp_status"};
+    return reads.contains(name);
+}
+inline std::string nonce() {
+    std::random_device r; std::ostringstream out;
+    for(int i=0;i<4;++i) out<<std::hex<<std::setw(8)<<std::setfill('0')<<r();
+    return out.str();
+}
 struct Policy {
+    int mode=0;
     bool valid=true;
     std::set<std::string> denied;
     explicit Policy(const fs::path &base) {
         try {
+            if(fs::exists(base/"mcp-mode.json")) {
+                std::ifstream f(base/"mcp-mode.json"); mode=Json::parse(f).get<int>();
+                if(mode<0 || mode>2) valid=false;
+            }
             auto path=base/"mcp-disabled.json";
             if (!fs::exists(path)) return;
             std::ifstream in(path);
@@ -54,7 +68,7 @@ struct Policy {
             data.get_to(denied);
         } catch (...) {valid=false;}
     }
-    bool allows(const std::string &name) const {return valid && !denied.contains(name);}
+    bool allows(const std::string &name) const {return valid && !denied.contains(name) && (mode!=1 || safe(name));}
 };
 inline std::vector<fs::path> records(const fs::path &base) {
     std::vector<fs::path> paths;

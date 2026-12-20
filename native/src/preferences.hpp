@@ -70,14 +70,14 @@ struct Version {
     }
 };
 struct Release {
-    std::string tag,name,digest;
+    std::string tag,name,digest,notes;
     std::string url() const { return "https://github.com/zxcvbnmnxd/Android-rootFile-debugging/releases/download/"+tag+"/"+name; }
 };
 inline Release select_release(const nlohmann::json &data) {
     Release r;
     try {
         r.tag=data.at("tag_name").get<std::string>();
-        if (!(Version::parse("3.1.1")<Version::parse(r.tag))) return {"-"};
+        if (!(Version::parse("3.2.0")<Version::parse(r.tag))) return {"-"};
 #if defined(_WIN32) && defined(_M_X64)
         std::string suffix="-windows-x64.zip";
 #elif defined(__APPLE__) && defined(__aarch64__)
@@ -136,29 +136,31 @@ inline std::string update(const Release &r,std::filesystem::path base,bool insta
 }
 inline Release check_release() {
     std::string body;
-    char buf[8192];
-#ifdef _WIN32
-    struct Internet { HINTERNET h; ~Internet(){ if (h) WinHttpCloseHandle(h); } };
-    Internet session{WinHttpOpen(L"Dny/3.0",WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,nullptr,nullptr,0)};
-    if (!session.h) return {};
-    WinHttpSetTimeouts(session.h,5000,5000,5000,5000);
-    Internet conn{WinHttpConnect(session.h,L"api.github.com",443,0)};
-    if (!conn.h) return {};
-    Internet req{WinHttpOpenRequest(conn.h,L"GET",L"/repos/zxcvbnmnxd/Android-rootFile-debugging/releases/latest",nullptr,nullptr,nullptr,WINHTTP_FLAG_SECURE)};
-    if (!req.h || !WinHttpSendRequest(req.h,nullptr,0,nullptr,0,0,0) || !WinHttpReceiveResponse(req.h,nullptr)) return {};
-    DWORD n;
-    while (body.size()<1048576 && WinHttpReadData(req.h,buf,sizeof buf,&n) && n) body.append(buf,n);
-#else
-    auto pipe=popen("curl -q -fsS --max-time 12 https://api.github.com/repos/zxcvbnmnxd/Android-rootFile-debugging/releases/latest","r");
-    if (!pipe) return {};
-    while (body.size()<1048576) {
-        auto n=fread(buf,1,sizeof buf,pipe);
-        if (!n) break;
-        body.append(buf,n);
-    }
-    if (pclose(pipe)!=0) return {};
-#endif
+    try{
+        namespace fs=std::filesystem;
+        auto dir=files::temporary_folder(fs::temp_directory_path());
+        struct Cleanup {fs::path p;~Cleanup(){std::error_code ec;fs::remove_all(p,ec);}} cleanup{dir};
+        auto out=dir/"releases.json";
+        files::run_archive({"-q","--proto","=https","-fsS","--max-time","25","--max-filesize","4194304","-o",files::path_text(out),
+            "https://api.github.com/repos/zxcvbnmnxd/Android-rootFile-debugging/releases?per_page=100"},true);
+        if(fs::file_size(out)>4194304)return {};
+        std::ifstream in(out,std::ios::binary);
+        body.assign(std::istreambuf_iterator<char>(in),{});
+    }catch(...){return {};}
     auto data=nlohmann::json::parse(body,nullptr,false);
-    return select_release(data);
+    Release result;
+    if(!data.is_array())return result;
+    std::string notes;
+    for(const auto &entry:data)try{
+        if(entry.value("draft",false)||entry.value("prerelease",false))continue;
+        auto tag=entry.at("tag_name").get<std::string>();
+        auto body=entry.contains("body")&&entry["body"].is_string()?entry["body"].get<std::string>():"";
+        std::erase(body,'\r');std::erase(body,'\0');
+        notes+=tag+"\n"+(body.empty()?"—":body)+"\n\n";
+        auto candidate=select_release(entry);
+        if(!candidate.tag.empty()&&(result.tag.empty()||result.tag=="-"||(candidate.tag!="-"&&Version::parse(result.tag)<Version::parse(candidate.tag))))result=candidate;
+    }catch(...){}
+    result.notes=std::move(notes);
+    return result;
 }
 }

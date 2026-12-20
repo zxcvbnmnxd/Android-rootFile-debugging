@@ -13,7 +13,7 @@ inline bool playable(const std::string &name) {
     return kind==2 || kind==3 || (ext.size()==3 && (ext[0]=='g'||ext[0]=='G') &&
         (ext[1]=='i'||ext[1]=='I') && (ext[2]=='f'||ext[2]=='F'));
 }
-inline bool launch_player(const std::filesystem::path &file,int mode,const std::string &custom) {
+inline bool launch_player(const std::filesystem::path &file,int mode,const std::string &custom,bool streaming=false) {
     namespace fs=std::filesystem;
     static constexpr const char *apps[]={"","vlc","mpv","ffplay",""};
     if (mode<1 || mode>4) return false;
@@ -34,7 +34,7 @@ inline bool launch_player(const std::filesystem::path &file,int mode,const std::
         }
     }
     if(!exe.is_absolute() || !fs::is_regular_file(exe,ec) || _wcsicmp(exe.extension().c_str(),L".exe")) return false;
-    auto cmd=L"\""+exe.wstring()+L"\" "+(mode==3?L"-autoexit -loglevel error -protocol_whitelist file -i ":L"")+L"\""+file.wstring()+L"\"";
+    auto cmd=L"\""+exe.wstring()+L"\" "+(mode==3?(streaming?L"-autoexit -loglevel error -protocol_whitelist http,tcp -i ":L"-autoexit -loglevel error -protocol_whitelist file -i "):L"")+L"\""+file.wstring()+L"\"";
     STARTUPINFOW si{sizeof(si)};
     PROCESS_INFORMATION pi{};
     if(!CreateProcessW(exe.c_str(),cmd.data(),nullptr,nullptr,FALSE,CREATE_NO_WINDOW,nullptr,nullptr,&si,&pi)) return false;
@@ -44,7 +44,7 @@ inline bool launch_player(const std::filesystem::path &file,int mode,const std::
     if(mode==1 || mode==2 || (mode==4 && exe.extension()==".app"))
         return terminal::launch({"/usr/bin/open","-a",mode==1?"VLC":exe.string(),file.string()});
 #endif
-    if(mode==3) return terminal::launch({"ffplay","-autoexit","-protocol_whitelist","file","-i",file.string()});
+    if(mode==3) return terminal::launch({"ffplay","-autoexit","-protocol_whitelist",streaming?"http,tcp":"file","-i",file.string()});
     return terminal::launch({exe.string(),file.string()});
 #endif
 }

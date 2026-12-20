@@ -1,5 +1,7 @@
 #pragma once
 #include "download.hpp"
+#include "access.hpp"
+#include "jobs.hpp"
 #include <json.hpp>
 
 namespace mcp {
@@ -121,14 +123,37 @@ inline Json device_call(const std::string &id, const std::string &name, const Js
     if (name=="write_file") {
         mutable_path(p);
         auto body = get("content");
-        adb::run({"-s",id,"shell","-T","su -c "+q("[ ! -L "+f+" ] && cat > "+f)},&body);
+        auto tmp=run("mktemp "+q(files::child(p.rfind('/')?p.substr(0,p.rfind('/')):"/",".dny-write.XXXXXXXX")));
+        while(tmp.ends_with('\n')||tmp.ends_with('\r'))tmp.pop_back();
+        require(tmp.starts_with(p.substr(0,p.rfind('/')+1)+".dny-write.") && files::valid_name(tmp.substr(p.rfind('/')+1)));
+        try {
+            adb::run({"-s",id,"shell","-T","su -c "+q("cat > "+q(tmp))},&body);
+            if(run("if [ -e "+f+" ] || [ -L "+f+" ]; then printf y; fi")=="y"){
+                run("[ -f "+f+" ] && [ ! -L "+f+" ] && chmod $(stat -c %a "+f+") "+q(tmp));
+                files::replace_entry(id,tmp,p,[&](auto old){
+                    files::store_json(access_log::root()/"trash-inbox"/(access_log::nonce()+".json"),Json::array({id,old}));
+                });
+                run("rm -f "+q(tmp));
+            }else run("mv -nT "+q(tmp)+" "+f+" && [ ! -e "+q(tmp)+" ]");
+        }catch(...){try{run("rm -f "+q(tmp));}catch(...){}throw;}
         return "OK";
     }
     if (name=="mkdir") return change("mkdir -p "+f);
     if (name=="delete_path") {
         mutable_path(p);
-        return change(a.value("recursive",false) ? "rm -r "+f :
-            "if [ -d "+f+" ] && [ ! -L "+f+" ]; then rmdir "+f+"; else rm "+f+"; fi");
+        require(p.find("/.dny-trash.")==p.npos);
+        if(!a.value("recursive",false))
+            run("if [ -d "+f+" ] && [ ! -L "+f+" ]; then cd "+f+" && entries=$(ls -A) && [ -z \"$entries\" ]; fi");
+        auto slash=p.rfind('/');
+        auto folder=slash?p.substr(0,slash):"/",entry=p.substr(slash+1);
+        auto bin=run("cd "+q(folder)+" && mktemp -d .dny-trash.XXXXXXXX");
+        while(bin.ends_with('\n')||bin.ends_with('\r')) bin.pop_back();
+        require(bin.starts_with(".dny-trash.") && bin.size()==19 && files::valid_name(bin));
+        auto target=files::child(files::child(folder,bin),entry);
+        auto inbox=access_log::root()/"trash-inbox"/(access_log::nonce()+".json");
+        files::store_json(inbox,Json::array({id,target}));
+        run("mv -nT "+f+" "+q(target)+" && [ ! -e "+f+" ] && [ ! -L "+f+" ]");
+        return "OK";
     }
     if (name=="file_info") {
         auto info=files::inspect(id,p,false);
@@ -219,7 +244,11 @@ inline Json device_call(const std::string &id, const std::string &name, const Js
                 mutable_path(dst);
                 commit=[&](const auto &src) {
                     files::Task batch{files::Copy,id,folder};
-                    files::merge_entry(batch,src,dst);
+                    if(run("if [ -e "+q(dst)+" ] || [ -L "+q(dst)+" ]; then printf y; fi")=="y")
+                        files::replace_entry(id,src,dst,[&](auto old){
+                            files::store_json(access_log::root()/"trash-inbox"/(access_log::nonce()+".json"),Json::array({id,old}));
+                        });
+                    else files::merge_entry(batch,src,dst);
                 };
             }
             adb::upload(id,local,folder,leaf,[](const auto &){},commit);

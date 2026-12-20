@@ -1,3 +1,13 @@
+# Dny 3.2.0 正式版更新日志
+
+- 新增工作台，集中管理传输队列、交互式 ADB Shell、资源监控、存储分析、草稿和环境检测。
+- 目录传输支持检查点续传。手机端覆盖会保留旧版，MCP 删除接入回收站。移动和覆盖任务恢复前请核对目标。
+- MCP 新增只读模式、敏感操作询问、调用筛选和统计。设备工具支持实时 Logcat、进程曲线和 APK 导出。
+- Lite XL 默认使用深色主题，支持 4 MiB 以内二进制文件的等长十六进制编辑。新增文本分页编辑、媒体分段播放和版本更新记录。
+- 修复拖入上传、长路径输入和菜单布局。普通弹窗可点击外部关闭。Windows 支持最小化到托盘。
+
+应用数据恢复仅覆盖部分目录，尚未用真实应用验证。请先备份重要数据。剪贴板按需手动同步。详见[使用指南](https://github.com/zxcvbnmnxd/Android-rootFile-debugging/blob/v3.2.0/native/GUIDE.md)。
+
 # Dny 3.1.1 正式版更新日志
 
 设备工具、设置和 MCP 权限页的分段按钮在获得焦点时改用浅色背景提示，移除文字下方的横线。选中项仍保留勾选和主题底色。
@@ -41,3 +51,54 @@ Dny 3.0 使用 C++20 和 Slint 重构，提供 Windows x64、Linux x64 和 macOS
 
 - 目录中断后从头重试。合并按文件提交，已覆盖的文件无法自动回滚。覆盖和 MCP 删除不进入回收站。
 - Logcat 每次读取最近 500 条，高频日志可能遗漏。自动化测试不能替代两台手机之间的断线重连和桌面拖放验证。
+
+# Dny 2.0.0 正式版更新日志
+
+Dny 管理器 2.0 支持通过 USB 和局域网管理已 Root 的 Android 手机。首次用 USB 接入，在「设备连接」中确认信任当前网络并启用自动切换。等顶部显示「USB + 局域网 · 可拔线」后即可拔线。重新插线时优先使用 USB。
+
+## 从 1.0 升级
+
+- 旧版 `/sse` 接口已移除。请在 MCP 客户端选择 Streamable HTTP，地址改为 `http://127.0.0.1:8744/mcp`。使用 stdio 的客户端可继续使用原有传输方式。
+- 内嵌 MCP 跟随界面切换设备。独立进程可用 `--serial` 指定设备。HTTP 服务仅监听本机，跨电脑连接请参考 README 中的 SSH 隧道说明。
+
+## 其他更新
+
+- 增加设备选择、断线重连、连接状态提示和「恢复仅 USB」操作。
+- 从 Android 系统读取深浅两套动态配色，支持刷新和离线缓存。
+- 统一侧边栏控件样式，增加 MCP 红绿状态指示灯。
+- 修复退出时后台线程向已销毁对象发送信号、QML 读取空对象的问题。
+- 适配 Linux 和 macOS 的文件打开、路径、拖拽和进程处理。Windows 已实测，Linux 和 macOS 尚待实机验证。
+
+## 安装与使用
+
+本次发布提供源码，不含 EXE。下载 **Source code (zip)** 并解压，安装 Python 和 Android SDK Platform-Tools，将 ADB 加入 PATH。在项目目录中运行以下命令。
+
+```shell
+python -m pip install -r requirements.txt
+python qml_ui.py
+```
+
+传统 ADB TCP 流量未加密，请仅在可信局域网中使用。退出程序不会关闭手机监听，使用结束后可点击「恢复仅 USB」。开启 VPN 时，两端须允许局域网通信。
+
+[三平台安装与连接说明](https://github.com/zxcvbnmnxd/Android-rootFile-debugging/blob/v2.0.0/README.md) · [查看全部变更](https://github.com/zxcvbnmnxd/Android-rootFile-debugging/compare/v1.0.0...v2.0.0)
+
+# Dny 1.0.0 正式版更新日志
+
+Dny 管理器首个正式版。通过 ADB 和 Root 权限，在 Windows 上管理 Android 设备文件。
+
+## 主要功能
+- 双栏浏览手机目录，支持书签分组和路径跳转
+- 从电脑拖入文件上传到手机，支持文本编辑和图片预览
+- 支持通过 MCP 独立进程或图形界面内嵌服务连接客户端
+
+## 运行方式
+下载下方 Source code (zip) 并解压，在项目目录中运行以下命令。
+
+```powershell
+python -m pip install -r requirements.txt
+python qml_ui.py
+```
+
+本次发布提供源码，不含 EXE。请先安装 Python 和 ADB，并在已 Root 的设备上开启 USB 调试。修改重要文件前请备份。
+
+[查看安装说明和 MCP 权限提示](https://github.com/zxcvbnmnxd/Android-rootFile-debugging/blob/v1.0.0/README.md)

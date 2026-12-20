@@ -1,5 +1,5 @@
 #pragma once
-#include "download.hpp"
+#include "jobs.hpp"
 #include <cstdint>
 #include <picosha2.h>
 
@@ -13,7 +13,12 @@ inline void stream_verified(Task &t,const std::string &name,const DownloadProgre
         if (stop) throw std::runtime_error("transfer cancelled");
     };
     gate();
-    if (t.peer.empty() && (t.action==Move || (t.overwrite && t.renamed.contains(name))))
+    if(t.peer.empty() && t.overwrite && t.renamed.contains(name)){
+        replace_entry(t.device,child(t.folder,name),child(t.destination,name),trashed);
+        if(t.action==Move){Task old{Delete,t.device,t.folder}; execute(old,name,trashed);}
+        return;
+    }
+    if (t.peer.empty() && t.action==Move)
         return transfer(t,name,report);
     bool replace=!t.peer.empty() && t.overwrite && t.renamed.contains(name);
     bool up=t.action==Upload,down=t.action==Download;
@@ -50,6 +55,7 @@ if [ -d "$f" ]; then echo dir; elif [ -f "$f" ]; then stat -c '%s:%i:%y' "$f"; e
             throw std::runtime_error("checksum failed");
         return data.substr(0,64);
     };
+    if(!t.tree.empty() && !signature.starts_with("dir")) throw std::runtime_error("source type changed");
     if (signature.starts_with("dir")) {
         if (replace) run(dest,"[ ! -L "+remote+" ] && [ -d "+remote+" ]");
         // Children are copied first. Retire only the whole source tree after
@@ -77,7 +83,13 @@ if [ -d "$f" ]; then printf dir; elif [ -f "$f" ]; then sha256sum < "$f"; else e
         // Build a private tree and publish it only when every child succeeded.
         auto text=[](auto path) { auto s=path.u8string(); return std::string(s.begin(),s.end()); };
         std::string stage;
-        if (down) stage=text(temporary_folder(final.parent_path()));
+        bool resumed=!t.tree.empty();
+        if(resumed){
+            stage=t.tree;
+            if(down){
+                if(!fs::is_directory(fs::symlink_status(fs::u8path(stage)))) throw std::runtime_error("stage changed");
+            }else run(dest,"[ -d "+adb::quote(stage)+" ] && [ ! -L "+adb::quote(stage)+" ]");
+        }else if (down) stage=text(temporary_folder(final.parent_path()));
         else {
             if (!up && t.peer.empty()) {
                 run(dest,"a=$(realpath "+src+") && b=$(realpath "+adb::quote(folder)+
@@ -90,6 +102,40 @@ if [ -d "$f" ]; then printf dir; elif [ -f "$f" ]; then sha256sum < "$f"; else e
                 stage.substr(prefix.size()).find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")!=stage.npos)
                 throw std::runtime_error("unexpected staging directory");
         }
+        t.tree=stage;
+        auto notify=[&]{if(report)report(0,0,0);};
+        notify();
+        std::set<std::string> existing,expected;
+        auto entries=[&]{
+            std::set<std::string> result;
+            if(down) for(auto &f:fs::directory_iterator(fs::u8path(stage))) result.insert(text(f.path().filename()));
+            else {
+                std::istringstream names(adb::list(dest,stage));
+                for(std::string n;std::getline(names,n,'\0');){
+                    if(n.ends_with('/'))n.pop_back();
+                    if(n!="."&&n!="..")result.insert(n);
+                }
+            }
+            return result;
+        };
+        if(resumed)existing=entries();
+        auto local_digest=[&](const fs::path &p){
+            if(!fs::is_regular_file(fs::symlink_status(p)))throw std::runtime_error("stage type changed");
+            std::ifstream in(p,std::ios::binary);
+            picosha2::hash256_one_by_one h;
+            std::vector<char> b(262144);
+            while(in){gate();in.read(b.data(),b.size());h.process(b.begin(),b.begin()+in.gcount());}
+            if(!in.eof()||in.bad())throw std::runtime_error("hash failed");
+            h.finish();return picosha2::get_hash_hex_string(h);
+        };
+        auto local_manifest=[&](const fs::path &dir){
+            std::map<std::string,std::string> out;
+            for(auto &e:fs::recursive_directory_iterator(dir)){
+                auto u=e.path().lexically_relative(dir).generic_u8string();
+                out["./"+std::string(u.begin(),u.end())]=fs::is_directory(e.symlink_status())?"dir":local_digest(e.path());
+            }
+            return out;
+        };
         try {
             auto copy=[&](std::string entry) {
                 gate();
@@ -97,18 +143,49 @@ if [ -d "$f" ]; then printf dir; elif [ -f "$f" ]; then sha256sum < "$f"; else e
                 Task sub{t.action==Move?Copy:t.action,t.device,up?stage:child(t.folder,name),stage};
                 sub.peer=t.peer;
                 if (up) sub.argument=text(local/fs::u8path(entry));
-                stream_verified(sub,entry,report,stop,paused);
+                expected.insert(entry);
+                sub.names={entry};
+                if(up)sub.details={sub.argument};
+                if(existing.contains(entry))return;
+                if(!t.partial.empty()){
+                    auto prev=Json::parse(t.partial);
+                    if(prev.at(4).at(0)==entry){
+                        auto old=resume(prev);
+                        if(old.action!=sub.action||old.destination!=stage||old.folder!=sub.folder||old.peer.empty()!=sub.peer.empty())
+                            throw std::runtime_error("changed subtask");
+                        sub.stage=old.stage; sub.signature=old.signature;sub.transferred=old.transferred;sub.tree=old.tree;sub.partial=old.partial;
+                    }
+                }
+                auto relay=[&](int percent,double speed,double seconds){
+                    t.partial=snapshot(sub,0).dump();
+                    if(report)report(percent,speed,seconds);
+                };
+                stream_verified(sub,entry,relay,stop,paused);
+                t.partial.clear();notify();
             };
+            std::set<std::string> names;
             if (up) {
-                for (auto &f:fs::directory_iterator(local)) copy(text(f.path().filename()));
+                for (auto &f:fs::directory_iterator(local)) names.insert(text(f.path().filename()));
             } else {
                 std::istringstream nodes(adb::list(t.device,child(t.folder,name)));
                 for (std::string item;std::getline(nodes,item,'\0');) {
                     if (item.ends_with('/')) item.pop_back();
-                    if (item!="." && item!="..") copy(item);
+                    if (item!="." && item!="..") names.insert(item);
                 }
             }
+            if(!t.partial.empty()){
+                auto name=Json::parse(t.partial).at(4).at(0).get<std::string>();
+                if(!names.erase(name))throw std::runtime_error("missing source");
+                copy(name);
+            }
+            for(auto &n:names)copy(n);
             gate();
+            if(resumed){
+                if(entries()!=expected)throw std::runtime_error("staging contents changed");
+                auto from=up?local_manifest(local):manifest(t.device,src);
+                auto to=down?local_manifest(fs::u8path(stage)):manifest(dest,adb::quote(stage));
+                if(from!=to)throw std::runtime_error("tree source changed");
+            }
             if (down) {
                 if (fs::exists(fs::symlink_status(final))) throw std::runtime_error("target exists");
                 fs::rename(fs::u8path(stage),final);
@@ -127,7 +204,7 @@ if [ -d "$f" ]; then printf dir; elif [ -f "$f" ]; then sha256sum < "$f"; else e
                                 throw std::runtime_error("file/directory collision");
                         }
                         Task merge{Copy,dest};
-                        merge_entry(merge,stage,child(folder,name));
+                        replace_entry(dest,stage,child(folder,name),t.backup?t.backup:trashed);
                         auto after=manifest(dest,remote);
                         for (const auto &[path,value]:incoming)
                             if (!after.contains(path) || after.at(path)!=value)
@@ -147,10 +224,9 @@ if [ -d "$f" ]; then printf dir; elif [ -f "$f" ]; then sha256sum < "$f"; else e
                 }
             }
         } catch (...) {
-            if (down) { std::error_code ec; fs::remove_all(fs::u8path(stage),ec); }
-            else try { adb::root(dest,"rm -rf "+adb::quote(stage)); } catch (...) {}
             throw;
         }
+        t.tree.clear();t.partial.clear();
         return;
     }
     if (!t.stage.empty() && signature!=t.signature) throw std::runtime_error("source changed");
@@ -242,7 +318,11 @@ if [ -d "$f" ]; then printf dir; elif [ -f "$f" ]; then sha256sum < "$f"; else e
         auto mode=up?"0644":(t.peer.empty()?"$(stat -c %a "+src+" | tail -c 4)":"0600");
         adb::root(dest,"[ ! -L "+q+" ] && [ $(stat -c %s "+q+") -eq "+std::to_string(size)+
             " ] && "+allowed+" && chmod "+mode+" "+q+
-            (replace?" && mv -fT ":" && mv -nT ")+q+" "+remote+" && [ ! -e "+q+" ]");
+            (replace?std::string{}:" && mv -nT "+q+" "+remote+" && [ ! -e "+q+" ]"));
+        if(replace){
+            replace_entry(dest,t.stage,child(folder,name),t.backup?t.backup:trashed);
+            adb::root(dest,"rm -f "+q);
+        }
         if (!t.peer.empty() && t.action==Move) {
             if (fingerprint()!=signature || hash(t.device,src)!=hash(dest,remote)) throw std::runtime_error("source retained");
             Task trash{Delete,t.device,t.folder};

@@ -38,9 +38,13 @@ int main(int argc, char **argv) {
     if (argc==6 && argv[2]=="ci-phone"sv && argv[4]=="-T"sv) {
         std::string_view cmd(argv[5]);
         if (cmd.find("/fixture-source/first.test")!=cmd.npos && cmd.find("cp -RnP")!=cmd.npos) return 0;
+        if(cmd.find("then printf y; fi")!=cmd.npos && cmd.find("/sdcard/sub")!=cmd.npos){std::cout<<"y";return 0;}
+        if(cmd.find("mktemp -d .dny-trash.")!=cmd.npos){std::cout<<".dny-trash.12345678";return 0;}
+        if(cmd.find("then cp -a")!=cmd.npos||cmd.find("mv -nT \\\"$new")!=cmd.npos||cmd.find("old=")!=cmd.npos)return 0;
+        if(cmd.find("then printf y; fi")!=cmd.npos)return 0;
         if (cmd.starts_with("mktemp -d ")) { std::cout<<"/data/local/tmp/dny.12345678\n"; return 0; }
         if (cmd.starts_with("rm -rf ") || cmd.find("mkdir -p ")!=cmd.npos) return 0;
-        if (cmd.find("mv -fT")!=cmd.npos && cmd.find("/sdcard/sub")!=cmd.npos) {
+        if (cmd.find("mv -fT")!=cmd.npos && cmd.find("/sdcard/.dny-trash.12345678/new")!=cmd.npos && cmd.find("test.txt")==cmd.npos && cmd.find("item/test.txt")==cmd.npos && cmd.find("item")!=cmd.npos) {
             std::cout<<(cmd.find("item/test.txt")!=cmd.npos?"file\n":"directory\n"); return 0;
         }
         if (cmd.find("find -L")!=cmd.npos && cmd.find("12345678/item")!=cmd.npos) {

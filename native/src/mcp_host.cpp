@@ -12,17 +12,47 @@ using namespace std::chrono_literals;
 
 #include <iostream>
 
+static bool approved(const std::string &device,const std::string &name,const Json &args,const char *source) {
+    namespace fs=std::filesystem;
+    auto base=access_log::root();
+    access_log::Policy policy(base);
+    if(!policy.allows(name)) return false;
+    if(policy.mode!=2 || access_log::safe(name)) return true;
+    auto dir=base/"approvals";fs::create_directories(dir);
+    auto key=access_log::nonce();
+    auto path=dir/(key+".ask"),answer=dir/(key+".reply"),tmp=dir/(key+".tmp");
+    Json summary=Json::object();
+    for(auto &[k,v]:args.items()) if(k!="content" && k!="password" && k!="data")
+        summary[k]=v;
+    auto msg=std::string(source)+"   "+device+"   "+name+"\n"+summary.dump();
+    if(msg.size()>4096) return false;
+    {std::ofstream o(tmp,std::ios::binary);o<<msg;o.close();if(!o)return false;}
+    fs::rename(tmp,path);
+    bool ok=false;
+    for(int i=0;i<300;++i) {
+        std::this_thread::sleep_for(100ms);
+        if(fs::exists(answer)){std::ifstream in(answer);std::string s;in>>s;ok=s=="allow";break;}
+    }
+    std::error_code ec;fs::remove(path,ec);fs::remove(answer,ec);
+    return ok && access_log::Policy(base).allows(name);
+}
 static Json rpc(const Json &data,const Json &tools,const McpHost::Handler &handler,const char *source) {
     Json reply = {{"jsonrpc","2.0"},{"id",data["id"]}};
     auto method = data["method"].get<std::string>();
     auto &out = reply["result"];
     try {
         Json params = data.value("params",Json::object());
+        if(method=="initialize")try{
+            auto client=params.value("clientInfo",Json::object()).value("name","unknown").substr(0,100);
+            std::erase_if(client,[](unsigned char c){return c<32;});
+            auto dir=access_log::root()/"clients";std::filesystem::create_directories(dir);
+            std::ofstream(dir/(access_log::nonce()+".txt"))<<source<<"   "<<client;
+        }catch(...){}
         if (method == "initialize") {
             auto v = params.value("protocolVersion","");
             if (v != "2024-11-05" && v != "2025-03-26" && v != "2025-06-18") v = "2025-11-25";
             out = {{"protocolVersion",v},{"capabilities",{{"tools",Json::object()}}},
-                   {"serverInfo",{{"name","Dny"},{"version","3.1.1"}}}};
+                   {"serverInfo",{{"name","Dny"},{"version","3.2.0"}}}};
         } else if (method == "ping") out = Json::object();
         else if (method == "tools/list") {
             access_log::Policy policy(access_log::root());
@@ -40,7 +70,11 @@ static Json rpc(const Json &data,const Json &tools,const McpHost::Handler &handl
             }
             auto args = params.value("arguments",Json::object());
             mcp::validate(name,args);
-            auto value = handler(name,args);
+            Json value;
+            try {value=handler(name,args);} catch(const std::exception &e){
+                if(std::string_view(e.what()).starts_with("Approval")) call.state="denied";
+                throw;
+            }
             call.state="ok";
             std::string text = value.is_string() ? value.get<std::string>() : value.dump();
             Json block = {{"type","text"},{"text",text}};
@@ -120,6 +154,7 @@ int McpHost::stdio_server(std::string device) {
     auto invoke=[&](const std::string &name,const Json &args) {
         if (name.starts_with("ui_")) throw std::runtime_error("Requires desktop MCP");
         if (device.empty()) device=choose_device();
+        if(!approved(device,name,args,"stdio")) throw std::runtime_error("Approval denied or expired");
         return mcp::device_call(device,name,args);
     };
     std::string line;
@@ -154,6 +189,11 @@ struct McpHost::State {
     Json call(const std::string &name, const Json &args) {
         std::unique_lock lock(mutex);
         if (stopping || device.empty()) throw std::runtime_error("Device disconnected");
+        auto requested=device;
+        lock.unlock();
+        if(!approved(requested,name,args,"HTTP")) throw std::runtime_error("Approval denied or expired");
+        lock.lock();
+        if(stopping || device!=requested) throw std::runtime_error("Device changed");
         if (!name.starts_with("ui_")) {
             auto id = device;
             lock.unlock();

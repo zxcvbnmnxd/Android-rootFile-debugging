@@ -1,3 +1,4 @@
+import { Station } from "station.slint";
 import { FileMenu } from "menu.slint";
 import { Palette, ListView, ScrollView } from "std-widgets.slint";
 import { LineEdit, TextEdit, Spinner, Button, SegmentedButton, Switch, ComboBox } from "themed.slint";
@@ -37,7 +38,7 @@ component InfoRow inherits HorizontalLayout {
 }
 
 export component App inherits Window {
-    title: "Dny Manager 3.1.1";
+    title: "Dny Manager 3.2.0";
     icon: @image-url("../../img/dfy.jpg");
     preferred-width: 1100px;
     preferred-height: 730px;
@@ -90,7 +91,8 @@ export component App inherits Window {
     in property <bool> left-forward <=> first.can-forward;
     in property <bool> right-back <=> second.can-back;
     in property <bool> right-forward <=> second.can-forward;
-    in property <bool> readonly;
+    in-out property <bool> readonly;
+    in-out property <bool> chunk-edit;
     in-out property <bool> viewing;
     in-out property <float> zoom: 1;
     out property <length> pan-x;
@@ -101,6 +103,8 @@ export component App inherits Window {
     in property <string> exif-details;
     private property <bool> show-exif;
     in property <[image]> thumbnails;
+    in property <string> notes;
+    private property <bool> show-notes;
     in property <[int]> offsets;
     callback step-photo(int);
     public function reset-photo() {
@@ -155,6 +159,11 @@ export component App inherits Window {
     callback link-action(int);
     private property <bool> cable: root.device-index >= 0 && !root.network(root.devices[root.device-index]);
     clip-field := TextInput { visible: false; width: 1px; height: 1px; }
+    public function paste-value() -> string {
+        clip-field.text="";
+        clip-field.paste();
+        return clip-field.text;
+    }
     public function copy-text(value: string) {
         clip-field.text = value;
         clip-field.select-all();
@@ -269,6 +278,7 @@ export component App inherits Window {
     callback pause-transfer();
     in-out property <bool> search-contents;
     in property <bool> searching;
+    in-out property <bool> indexed;
     callback cancel-search();
     in property <bool> stopping;
     in property <bool> can-retry;
@@ -326,6 +336,8 @@ export component App inherits Window {
     in-out property <int> tool-index;
     in property <bool> tool-busy;
     in property <string> admin-status;
+    in property <bool> exporting;
+    in property <string> export-status;
     in property <string> admin-title;
     in property <bool> admin-busy;
     in property <int> update-state;
@@ -335,6 +347,11 @@ export component App inherits Window {
     in property <int> peak;
     callback admin(int,string,string);
     in property <int> tool-state;
+    in property <[int]> proc-cpu;
+    in property <int> proc-peak;
+    in property <[image]> pkg-icons;
+    in property <[string]> log-rows;
+    in property <[int]> log-levels;
     in property <string> tool-output;
     in property <[string]> package-list;
     in property <image> capture;
@@ -361,7 +378,32 @@ export component App inherits Window {
     in property <[TrashRow]> bin-rows;
     in property <bool> bin-busy;
     in property <bool> bin-failed;
-    private property <int> mcp-tab;
+    in-out property <int> mcp-tab;
+    in-out property <int> guard-mode;
+    in property <string> approval;
+    in-out property <string> audit-filter;
+    in-out property <int> audit-kind;
+    in property <string> audit-stats;
+    in property <string> clients;
+    in property <[int]> timings;
+    callback decide(bool);
+    callback audit-action(int);
+    in-out property <int> font-step:1;
+    in-out property <int> scale-step;
+    in-out property <bool> tray;
+    in property <bool> has-tray;
+    in property <bool> upgraded;
+    in property <bool> rollback;
+    callback display-settings(int);
+    changed font-step=>{Scheme.extra=(self.font-step - 1)*1px;}
+    in-out property <int> station;
+    in property <[string]> tasks;
+    in property <[string]> drafts;
+    in property <[string]> disks;
+    in property <[int]> bars;
+    in property <[int]> samples;
+    in property <string> station-output;
+    callback station-action(int,int,string);
     callback settings-load();
     callback manage-mcp(int);
     callback save-players();
@@ -516,6 +558,12 @@ export component App inherits Window {
                     active: root.page == 6;
                     invoked => { root.page = 6; }
                 }
+                Destination {
+                    caption: root.language==0?"工作台":"Hub";
+                    glyph:@image-url("icons/download.svg");
+                    active:root.page==8;
+                    invoked=>{root.page=8;}
+                }
                 Rectangle { vertical-stretch: 1; }
                 Destination {
                     caption: @tr("Settings");
@@ -536,7 +584,7 @@ export component App inherits Window {
                     visible: root.page == 0;
                     spacing: 14px;
                     first := Pane {
-                        if root.transfer-panel : DropArea {
+                        DropArea {
                             width: parent.width; height: parent.height;
                             can-drop(event) => {
                                 return !parent.locked && !parent.failed && !parent.busy && !parent.offline
@@ -570,7 +618,7 @@ export component App inherits Window {
                         cutting: root.cutting;
                     }
                     second := Pane {
-                        if root.transfer-panel : DropArea {
+                        DropArea {
                             width: parent.width; height: parent.height;
                             can-drop(event) => {
                                 return !parent.locked && !parent.failed && !parent.busy && !parent.offline
@@ -614,8 +662,15 @@ export component App inherits Window {
                             Title {
                                 font-size: 26px;
                                 horizontal-stretch: 1;
-                                text: root.page == 5 ? @tr("History") : root.page == 1 ? @tr("Bookmarks") : root.page == 2 ?
+                                text: root.page==8 ? (root.language==0?"工作台":"Workspace") : root.page == 5 ? @tr("History") : root.page == 1 ? @tr("Bookmarks") : root.page == 2 ?
                                     @tr("Devices") : root.page == 6 ? @tr("Device tools") : root.page == 7 ? @tr("MCP access") : root.page == 3 ? @tr("Settings") : @tr("About");
+                            }
+                            if root.page==8 && root.station==1 : Button {horizontal-stretch:0;text:root.language==0?"复制到电脑":"Phone → PC";clicked=>{root.station-action(70,0,"");}}
+                            if root.page==8 && root.station==1 : Button {horizontal-stretch:0;text:root.language==0?"粘贴到手机":"PC → Phone";clicked=>{root.station-action(71,0,root.paste-value());}}
+                            if root.page==7 : ComboBox {
+                                width:170px; current-index <=> root.guard-mode;
+                                model:root.language==0?["自定义权限","只读模式","敏感操作询问"]:["Custom","Read only","Ask before changes"];
+                                selected(v)=>{root.audit-action(1);}
                             }
                             if root.page == 7 : Button {
                                 text: @tr("Back to settings"); secondary: true; horizontal-stretch: 0;
@@ -650,6 +705,14 @@ export component App inherits Window {
                             }
                         }
                         Rectangle { height: 1px; background: Scheme.line; }
+                        if root.page==8 : Station {
+                            en:root.language!=0;tab <=> root.station;
+                            tasks:root.tasks;drafts:root.drafts;output:root.station-output;
+                            disks:root.disks;bars:root.bars;samples:root.samples;
+                            active:root.batch-transfer && root.transferring;paused:root.paused;retry:root.can-retry;
+                            progress:root.transferring?root.current+"  "+root.percent+"%  "+root.rate:"";
+                            action(a,b,c)=>{root.station-action(a,b,c);}
+                        }
                         if root.page == 6 : VerticalLayout {
                             spacing: 12px;
                             SegmentedButton {
@@ -694,6 +757,12 @@ export component App inherits Window {
                                     current-index <=> root.tool-option;
                                 }
                             }
+                            if root.tool-index==0 && root.export-status!="" : HorizontalLayout {
+                                height:40px;spacing:8px;
+                                if root.exporting : Spinner {width:24px;height:24px;}
+                                Hint {horizontal-stretch:1;text:root.export-status;overflow:elide;}
+                                if !root.exporting : Button {horizontal-stretch:0;text:@tr("Copy");clicked=>{root.copy-text(root.export-status);}}
+                            }
                             if root.admin-status != "" : Hint { text: root.admin-status; overflow: elide; }
                             if root.tool-index == 0 && root.tool-state != 4 : HorizontalLayout {
                                 height: 52px; spacing: 10px;
@@ -705,9 +774,10 @@ export component App inherits Window {
                             }
                             if root.tool-index == 1 || root.tool-index == 2 : HorizontalLayout {
                                 height: 40px; spacing: 8px;
-                                Hint { horizontal-stretch: 1; text: root.tool-index == 1 ? "RSS · MiB  " + (root.rss.length > 0 ? root.rss[root.rss.length - 1] : 0) : @tr("Latest 500 lines"); }
+                                Hint { horizontal-stretch: 1; text: root.tool-index == 1 ? "RSS · MiB  " + (root.rss.length > 0 ? root.rss[root.rss.length - 1] : 0)+"    CPU  "+(root.proc-cpu.length>0 ? root.proc-cpu[root.proc-cpu.length - 1] : 0)+"%" : root.live?"Logcat · 2000":@tr("Latest 500 lines"); }
                                 Button { width: root.header-action-width; text: root.live ? @tr("Pause") : @tr("Live"); clicked => { root.live = !root.live; } }
                                 if root.tool-index == 2 : Button { width: root.header-action-width; text: @tr("Export logs"); enabled: root.tool-output != ""; clicked => { root.admin(66,"Logcat",self.text); } }
+                                if root.tool-index == 1 : Button { text: @tr("Details");enabled:root.tool-filter!="";clicked=>{root.station-action(61,0,root.tool-filter);} }
                                 if root.tool-index == 1 : Button { width: root.header-action-width; text: @tr("End PID"); enabled: root.tool-filter != "" && root.tool-state == 1; clicked => { root.admin(65,root.tool-filter,self.text); } }
                             }
                             if root.tool-index == 1 && root.rss.length > 0 : Rectangle {
@@ -716,15 +786,34 @@ export component App inherits Window {
                                     x: i*parent.width/60; width: parent.width/60 - 1px;
                                     height: max(2px,parent.height*v/max(1,root.peak)); y: parent.height - self.height; background: Scheme.primary;
                                 }
+                                for v[i] in root.proc-cpu : Rectangle {
+                                    x:i*parent.width/60; width:parent.width/60 - 1px;
+                                    height:3px;y:max(0px,parent.height - parent.height*v/max(1,root.proc-peak) - 3px);background:#f79133;
+                                }
                             }
                             if root.tool-index == 1 : Hint { text: @tr("Top 500 · PID / user / RSS (KiB) / CPU % / name"); }
-                            if root.tool-index == 0 && root.tool-state == 1 : ListView {
-                                for pkg in root.package-list : HorizontalLayout {
-                                    height: 48px; spacing: 8px;
-                                    Hint { text: pkg; horizontal-stretch: 1; overflow: elide; }
+                            if root.tool-index == 0 && root.tool-state == 1 : apps := ListView {
+                                for pkg[i] in root.package-list : HorizontalLayout {
+                                    height: 48px; spacing: 8px; padding-right:18px;
+                                    if i<root.pkg-icons.length && root.pkg-icons[i].width>0 : Image {source:root.pkg-icons[i];width:32px;image-fit:contain;}
+                                    Rectangle {horizontal-stretch:1;
+                                        Hint { text: pkg; width:parent.width;overflow: elide; }
+                                        TouchArea {
+                                            property <length> start;
+                                            pointer-event(e)=>{if e.kind==PointerEventKind.down { self.start=apps.content-y - self.absolute-position.y - self.mouse-y; }}
+                                            moved=>{if self.pressed {apps.content-y=clamp(self.start + self.absolute-position.y + self.mouse-y, min(0px, apps.visible-height - apps.content-height),0px);}}
+                                        }
+                                    }
+                                    Button {horizontal-stretch:0;enabled:!root.exporting;text:root.language==0?"导出 APK":"Export APK";clicked=>{root.station-action(60,0,pkg);}}
                                     IconAction { glyph: @image-url("icons/copy.svg"); caption: @tr("Copy package name"); invoked => { root.copy-text(pkg); } }
                                     Button { width: root.tool-action-width; secondary: true; text: @tr("Details"); clicked => { root.query-tool(6,pkg); } }
                                 }
+                            }
+                            if root.tool-state == 4 : HorizontalLayout {
+                                height:40px;spacing:8px;alignment:end;
+                                Hint {text:root.language==0?"第三方应用 · 本机快照":"Third-party apps · On-device snapshots";horizontal-stretch:1;}
+                                Button {horizontal-stretch:0;text:root.language==0?"备份应用数据":"Back up data";enabled:!root.admin-busy;clicked=>{root.admin(69,root.selected-package,self.text);}}
+                                Button {horizontal-stretch:0;text:root.language==0?"恢复应用数据":"Restore data";enabled:!root.admin-busy;clicked=>{root.admin(70,root.selected-package,self.text);}}
                             }
                             if root.tool-state == 4 : HorizontalLayout {
                                 height: 40px; spacing: 6px; alignment: end;
@@ -733,7 +822,14 @@ export component App inherits Window {
                                     text: name; enabled: !root.admin-busy; clicked => { root.admin(61+i,root.selected-package,name); }
                                 }
                             }
-                            if (root.tool-state == 1 && root.tool-index != 0 && root.tool-index != 3) || root.tool-state == 4 : TextEdit {
+                            if root.tool-state==1 && root.tool-index==2 && root.live : ListView {
+                                content-y:min(0px,self.height - self.content-height);
+                                for line[i] in root.log-rows:Text {
+                                    height:24px;overflow:elide;font-size:13px;text:line;
+                                    color:root.log-levels[i]==2?#ee5050:root.log-levels[i]==1?#cc8800:root.log-levels[i]==3?Scheme.primary:Scheme.ink;
+                                }
+                            }
+                            if (root.tool-state == 1 && root.tool-index != 0 && root.tool-index != 3 && (root.tool-index!=2 || !root.live)) || root.tool-state == 4 : TextEdit {
                                 text: root.tool-output; read-only: true; follow: root.live && root.tool-index == 2;
                             }
                             if root.tool-index == 3 && root.tool-state == 1 : VerticalLayout {
@@ -953,7 +1049,7 @@ export component App inherits Window {
                         if root.page == 7 : VerticalLayout {
                             spacing: 12px;
                             SegmentedButton {
-                                labels: [@tr("Tool permissions"), @tr("Call log")];
+                                labels: [@tr("Tool permissions"), @tr("Call log"),root.language==0?"客户端与统计":"Activity"];
                                 current-index <=> root.mcp-tab;
                             }
                             if root.mcp-tab == 0 : HorizontalLayout {
@@ -974,10 +1070,27 @@ export component App inherits Window {
                                     }
                                     VerticalLayout {
                                         alignment: center;
-                                        Switch { checked: row.allowed; accessible-label: row.name;
+                                        Switch { enabled: root.guard-mode != 1; checked: row.allowed; accessible-label: row.name;
                                             clicked => { root.manage-mcp(i); } }
                                     }
                                 }
+                            }
+                            if root.mcp-tab == 2 : VerticalLayout {
+                                spacing:10px;
+                                Title {text:root.audit-stats;font-size:16px;}
+                                Rectangle {height:120px;background:Scheme.background;clip:true;
+                                    for ms[i] in root.timings:Rectangle {
+                                        x:i*parent.width/60;width:parent.width/60 - 2px;
+                                        height:max(2px,parent.height*ms/1000);y:parent.height - self.height;background:Scheme.primary;
+                                    }
+                                }
+                                TextEdit {text:root.clients;read-only:true;}
+                            }
+                            if root.mcp-tab == 1 : HorizontalLayout {
+                                height:52px;spacing:8px;
+                                LineEdit {horizontal-stretch:1;placeholder-text:root.language==0?"工具名、时间或来源":"Tool, time or source";text <=> root.audit-filter;}
+                                ComboBox {width:135px;current-index <=> root.audit-kind;model:[root.language==0?"全部":"All","HTTP","stdio","ok","denied","error"];}
+                                Button {text:root.language==0?"导出":"Export";clicked=>{root.audit-action(2);}}
                             }
                             if root.mcp-tab == 1 : HorizontalLayout {
                                 height: 40px; spacing: 8px;
@@ -1051,6 +1164,18 @@ export component App inherits Window {
                                             clicked => { root.sync-colors(); }
                                         }
                                     }
+                                    HorizontalLayout {
+                                        height:46px;spacing:10px;
+                                        Title {text:root.language==0?"字号":"Font";horizontal-stretch:1;}
+                                        ComboBox {width:120px;model:["−1","0","+1","+2"];current-index <=> root.font-step;selected(v)=>{root.display-settings(0);}}
+                                        Hint {text:root.language==0?"缩放（重启生效）":"Scale on restart";}
+                                        ComboBox {width:125px;model:["Auto","100%","125%","150%","175%","200%"];current-index <=> root.scale-step;selected(v)=>{root.display-settings(0);}}
+                                        Button {horizontal-stretch:0;text:root.language==0?"重启":"Restart";clicked=>{root.display-settings(1);}}
+                                    }
+                                    if root.has-tray : HorizontalLayout {
+                                        height:40px;Title {text:root.language==0?"最小化到系统托盘":"Minimize to tray";horizontal-stretch:1;}
+                                        Switch {checked <=> root.tray;clicked=>{root.tray=!root.tray;root.display-settings(0);}}
+                                    }
                                 }
                                 GroupCard {
                                     heading: @tr("Updates");
@@ -1068,6 +1193,13 @@ export component App inherits Window {
                                             text: root.update-state == 1 ? @tr("Download update") : root.update-state == 2 ? @tr("Install alongside") : @tr("Copy link");
                                             clicked => { if root.update-state == 1 || root.update-state == 2 { root.admin(66+root.update-state,root.latest,self.text); } else { root.copy-text("https://github.com/zxcvbnmnxd/Android-rootFile-debugging/releases/latest"); } }
                                         }
+                                    }
+                                    Button {horizontal-stretch:0;text:root.language==0?"版本更新记录":"Release notes";clicked=>{root.show-notes=!root.show-notes;if root.show-notes && (root.latest=="" || root.latest=="!") {root.check-update();}}}
+                                    if root.show-notes : TextEdit {height:280px;read-only:true;text:root.notes!=""?root.notes:root.latest=="!"?@tr("Check failed"):"…";}
+                                    if root.upgraded || root.rollback : HorizontalLayout {
+                                        height:40px;spacing:8px;
+                                        if root.upgraded : Button {text:root.language==0?"重启到新版":"Restart updated app";clicked=>{root.display-settings(2);}}
+                                        if root.rollback : Button {text:root.language==0?"回到上一版":"Previous version";clicked=>{root.display-settings(3);}}
                                     }
                                     if root.admin-status != "" : HorizontalLayout {
                                         height: 40px;
@@ -1185,7 +1317,7 @@ export component App inherits Window {
                             height: 56px;
                             spacing: 16px;
                             Image { source: @image-url("../../img/dfy.jpg"); width: 56px; }
-                            Title { text: "Dny Manager 3.1.1"; horizontal-stretch: 1; }
+                            Title { text: "Dny Manager 3.2.0"; horizontal-stretch: 1; }
                         }
                         if root.page == 4 : Hint { text: "C++20   /   Slint   /   Material Design 3"; }
                         if root.page == 4 : Rectangle { vertical-stretch: 1; }
@@ -1199,8 +1331,9 @@ export component App inherits Window {
     }
     if root.link-open : Rectangle {
         background: #0006;
-        TouchArea {}
+        TouchArea { clicked => { root.link-open = false; } }
         Sheet {
+            TouchArea {}
             width: 632px; height: 426px;
             VerticalLayout {
                 padding: 22px; spacing: 12px;
@@ -1244,8 +1377,9 @@ export component App inherits Window {
     }
     if root.new-group : Rectangle {
         background: #0006;
-        TouchArea {}
+        TouchArea { clicked => { root.new-group = false; } }
         Sheet {
+            TouchArea {}
             width: 420px; height: 232px;
             VerticalLayout {
                 padding: 24px; spacing: 10px;
@@ -1267,8 +1401,9 @@ export component App inherits Window {
     }
     if root.edit-index >= 0 : Rectangle {
         background: #0006;
-        TouchArea {}
+        TouchArea { clicked => { root.edit-index = -1; } }
         Sheet {
+            TouchArea {}
             width: 490px; height: 300px;
             VerticalLayout {
                 padding: 24px; spacing: 12px;
@@ -1322,7 +1457,7 @@ export component App inherits Window {
             HorizontalLayout {
                 height: 44px; spacing: 12px;
                 Title { text: root.editor-path; overflow: elide; horizontal-stretch: 1; }
-                if !root.readonly : ComboBox { width: 152px; model: ["UTF-8","UTF-8 BOM","UTF-16 LE","UTF-16 BE","GBK"]; current-index <=> root.encoding; }
+                if !root.readonly && !root.chunk-edit : ComboBox { width: 152px; model: ["UTF-8","UTF-8 BOM","UTF-16 LE","UTF-16 BE","GBK"]; current-index <=> root.encoding; }
                 Button {
                     secondary: true; text: root.syntax ? @tr("Text") : @tr("Highlight");
                     clicked => { if root.syntax { root.syntax = false; } else { root.preview-code(); } }
@@ -1332,6 +1467,7 @@ export component App inherits Window {
             }
             if root.readonly : HorizontalLayout {
                 height: 40px; spacing: 10px;
+                Button { text:root.language==0?"编辑本页":"Edit page";clicked=>{root.chunk-edit=true;root.readonly=false;} }
                 Hint { text: @tr("Read-only · page") + " " + (root.text-page + 1); horizontal-stretch: 1; }
                 LineEdit { width: 110px; text <=> root.jump-line; placeholder-text: @tr("Line"); accepted => { root.find-text(3); } }
                 Button { text: @tr("Go to line"); clicked => { root.find-text(3); } }
@@ -1422,6 +1558,9 @@ export component App inherits Window {
                 if root.show-exif : Button { text: @tr("Copy"); secondary: true; clicked => { root.copy-text(root.exif-details); } }
             }
             if root.show-exif : TextEdit { height: 142px; text: root.exif-details; read-only: true; }
+            if root.gallery : HorizontalLayout {
+                height:40px;spacing:8px;alignment:start;
+            }
             if root.gallery && root.thumbnails.length > 0 : HorizontalLayout {
                 height: 58px; spacing: 6px; alignment: center;
                 for thumb[i] in root.thumbnails : Rectangle {
@@ -1432,6 +1571,7 @@ export component App inherits Window {
                 }
             }
             viewport := Rectangle {
+
                 clip: true;
                 vertical-stretch: 1;
                 property <length> pixel: 1phx;
@@ -1513,10 +1653,15 @@ export component App inherits Window {
                   @tr("Drop files or folders into an open pane.");
         }
     }
-    if root.transferring : Rectangle {
+    if root.transferring && !(root.page==8 && root.station==0 && root.batch-transfer) : Rectangle {
         background: #0004;
-        TouchArea {}
+        TouchArea {
+            clicked => {
+                if root.batch-transfer { root.station=0; root.page=8; }
+            }
+        }
         Sheet {
+            TouchArea {}
             width: 460px; height: root.batch-transfer || root.searching ? 196px : 144px;
             VerticalLayout {
                 padding: 24px; spacing: 12px;
@@ -1552,8 +1697,9 @@ export component App inherits Window {
     }
     if root.pending != "" : Rectangle {
         background: #0006;
-        TouchArea {}
+        TouchArea { clicked => { root.confirm(false); } }
         Sheet {
+            TouchArea {}
             width: 550px;
             height: min(root.height - 32px, root.operation == 18 ? 610px : root.deleting ? 354px :
                 root.operation == 16 ? 550px : root.listing ? 520px : root.operation == 35 ? 358px :
@@ -1599,7 +1745,16 @@ export component App inherits Window {
                     Button { text: @tr("Previous"); enabled: root.result-page > 0; clicked => { root.result-step(-1); } }
                     Button { text: @tr("Next"); enabled: (root.result-page+1)*50 < root.result-total; clicked => { root.result-step(1); } }
                 }
-                if root.operation == 35 : TextEdit { read-only: true; text: root.pending; }
+                if root.operation == 35 : VerticalLayout {
+                    spacing:10px;
+                    for label[i] in ["MD5","SHA-256"]:VerticalLayout {
+                        Title {text:label;font-size:16px;}
+                        Rectangle {height:60px;
+                            Hint {text:root.details[i];width:parent.width;wrap:char-wrap;color:Scheme.primary;}
+                            TouchArea {clicked=>{root.copy-info(root.details[i]);}}
+                        }
+                    }
+                }
                 if root.deleting : Rectangle {
                     height: 48px; border-radius: 12px;
                     background: root.operation == 45 ? (Scheme.dark ? #690005 : #ffdad6) : Scheme.selected;
@@ -1628,6 +1783,8 @@ export component App inherits Window {
                         Switch { checked <=> root.search-contents; }
                         Hint { text: @tr("Regex"); }
                         Switch { checked <=> root.regex; }
+                        if !root.regex && !root.search-contents : Hint {text:root.language==0?"索引 30s":"Index 30s";}
+                        if !root.regex && !root.search-contents : Switch {checked <=> root.indexed;}
                     }
                     Hint { text: root.operation == 42 ? @tr("New link · absolute Android path, existing items are kept") : root.operation == 30 ? @tr("Archive name · .zip, .tar, .tar.gz or .tgz") :
                         root.operation == 31 ? @tr("New folder in this directory") :
@@ -1747,7 +1904,7 @@ export component App inherits Window {
                                 + "\n" + root.info-line(4) + "\n" + root.info-line(5) + "\n" + root.info-line(6) + "\n" + root.info-line(7));
                         }
                     }
-                    if root.operation == 35 : Button { secondary: true; text: @tr("Copy"); clicked => { root.copy-text(root.pending); } }
+                    if root.operation == 35 : Hint {text:root.info-copied ? @tr("Copied") : (root.language==0?"点击哈希值复制":"Click a digest to copy");}
                     if root.operation != 18 && !root.listing && root.operation != 35 : Button { secondary: true; text: @tr("Cancel"); clicked => { root.confirm(false); } }
                     if root.conflict-dialog && !root.replacing : Button {
                         secondary: true; text: @tr("Skip conflicts"); clicked => { root.skip-conflicts(); }
@@ -1759,6 +1916,22 @@ export component App inherits Window {
                             root.operation == 47 ? @tr("Start queue") : root.operation == 18 ? @tr("Close") : root.operation == 13 ? @tr("Run") : root.operation == 4 ? @tr("Move to trash") : root.operation == 45 ? @tr("Delete permanently") : @tr("Confirm");
                         clicked => { root.confirm(true); }
                     }
+                }
+            }
+        }
+    }
+    if root.approval!="" : Rectangle {
+        background:#0008;
+        TouchArea { clicked => { root.decide(false); } }
+        Sheet {
+            TouchArea {}
+            width:min(620px,parent.width - 64px);height:310px;x:(parent.width - self.width)/2;y:(parent.height - self.height)/2;
+            VerticalLayout {padding:22px;spacing:12px;
+                Title {text:root.language==0?"允许这次 MCP 操作？":"Allow this MCP request?";font-size:21px;}
+                TextEdit {read-only:true;text:root.approval;}
+                HorizontalLayout {height:40px;spacing:10px;alignment:end;
+                    Button {text:root.language==0?"拒绝":"Deny";clicked=>{root.decide(false);}}
+                    Button {secondary:true;text:root.language==0?"仅允许一次":"Allow once";clicked=>{root.decide(true);}}
                 }
             }
         }

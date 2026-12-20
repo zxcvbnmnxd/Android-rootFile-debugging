@@ -10,7 +10,15 @@ inline bool package(const std::string &s) {
 inline std::string run(int op,const std::string &id,const std::string &value,const std::string &process) {
     if (op==60) {
         auto path=std::filesystem::u8path(value);
-        if (!path.is_absolute() || !std::filesystem::is_regular_file(path) || path.extension()!=".apk")
+        if(path.is_absolute()&&std::filesystem::is_directory(path)&&!std::filesystem::is_symlink(path)){
+            std::vector<std::string> args={"-s",id,"install-multiple","-r"};
+            for(auto &f:std::filesystem::directory_iterator(path))if(f.path().extension()==".apk"&&std::filesystem::is_regular_file(f.symlink_status())){
+                auto u=f.path().u8string();args.emplace_back(u.begin(),u.end());
+            }
+            if(args.size()<5||adb::run(args,nullptr,nullptr,180).find("Success")==std::string::npos)throw std::runtime_error("install set");
+            return "OK";
+        }
+        if (!path.is_absolute() || !std::filesystem::is_regular_file(path) || (path.extension()!=".apk"&&path.extension()!=".APK"))
             throw std::runtime_error("APK path");
         auto result=adb::run({"-s",id,"install","-r",value},nullptr,nullptr,180);
         if (result.find("Success")==result.npos) throw std::runtime_error("install failed");

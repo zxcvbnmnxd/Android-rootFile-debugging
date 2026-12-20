@@ -8,7 +8,7 @@ import tempfile
 import time
 
 
-def main(bundle):
+def main(bundle, binary=False):
     exe = bundle / {"win32": "lite-xl.exe", "darwin": "launcher"}.get(sys.platform, "lite-xl")
     with tempfile.TemporaryDirectory(prefix="Dny editor ") as tmp:
         root = Path(tmp).resolve()
@@ -18,7 +18,12 @@ def main(bundle):
         work = root / "work"
         work.mkdir()
         doc = work / "document.txt"
-        doc.write_bytes("中文\r\nline".encode())
+        if binary:
+            doc = work / "document.dnyhex"
+            doc.write_bytes(b"00 01 FF")
+            (profile / "hex").write_text("1")
+        else:
+            doc.write_bytes("中文\r\nline".encode())
         (profile / "appearance").write_text("en 1 110 80 172 32 29 38 210 210 210")
         (profile / "target").write_text("ci-phone /sdcard/test.txt")
         shutil.copyfile(bundle / "dny.lua", plugins / "dny.lua")
@@ -29,7 +34,13 @@ core.add_thread(function()
   coroutine.yield(0.2)
   local doc = assert(core.active_view.doc)
   assert(bound(doc))
-  doc:insert(1,1,"test ")
+  assert(style.background[1] < 40)
+  if hex then
+    doc:remove(1,1,1,3)
+    doc:insert(1,1,"AB")
+  else
+    doc:insert(1,1,"test ")
+  end
   require("core.command").perform("doc:save")
   while acknowledged < 1 do coroutine.yield(0.1) end
   assert(state:find("Saved to phone"))
@@ -47,7 +58,7 @@ end)
                     if proc.poll() is not None or time.monotonic() >= deadline:
                         raise RuntimeError("No Lite XL save request")
                     time.sleep(.1)
-                expected = "test 中文\r\nline".encode()
+                expected = b"AB 01 FF" if binary else "test 中文\r\nline".encode()
                 assert doc.read_bytes() == (root / "save-1").read_bytes() == expected
                 (root / "response").write_bytes(b"ok")
                 (root / "response").rename(root / "ack-1")
@@ -61,3 +72,4 @@ end)
 
 if __name__ == "__main__":
     main(Path(sys.argv[1]).resolve())
+    main(Path(sys.argv[1]).resolve(),True)

@@ -2,7 +2,7 @@ name: Native desktop
 on:
   push:
     branches: [dev/v3-cpp, main]
-    tags: ['v3.1.1']
+    tags: ['v3.2.0']
   pull_request:
     branches: [dev/v3-cpp, main]
   workflow_dispatch:
@@ -15,7 +15,20 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  bridge:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: python3 native/bridge.py build/helper && test -s build/helper/classes.dex
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-helper
+          path: build/helper/classes.dex
+          retention-days: 2
   build:
+    needs: bridge
     name: ${{ matrix.platform }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
@@ -99,10 +112,16 @@ jobs:
           binary=build/ci/image_test
           if [[ "$RUNNER_OS" == Windows ]]; then binary=build/ci/Release/image_test.exe; fi
           "$binary" example.heic example.avif
+      - uses: actions/download-artifact@v5
+        with:
+          name: android-helper
+          path: build/shared-helper
       - name: Package desktop and check runtime
         shell: bash
         run: |
           cmake --install build/ci --config Release --prefix package
+          cp build/shared-helper/classes.dex package/dny-bridge.dex
+          test -s package/dny-bridge.dex
           test -s package/editor/dny.lua
           test -s package/editor/LITE-XL-LICENSE.txt
           case "$RUNNER_OS" in
@@ -120,30 +139,30 @@ jobs:
             Windows)
               cp build/ci/Release/slint_cpp.dll package/
               ./package/dny.exe --smoke-test
-              (cd package && cmake -E tar cf ../dny-3.1.1-windows-x64.zip --format=zip .)
+              (cd package && cmake -E tar cf ../dny-3.2.0-windows-x64.zip --format=zip .)
               ;;
             Linux)
               cp -L "$SLINT_ROOT"/lib/libslint_cpp.so* package/
               xvfb-run -a ./package/dny --smoke-test
-              tar czf dny-3.1.1-linux-x64.tar.gz -C package .
+              tar czf dny-3.2.0-linux-x64.tar.gz -C package .
               ;;
             macOS)
               cp build/ci/libslint_cpp.dylib package/
               codesign --force --sign - package/dny
               ./package/dny --smoke-test
-              tar czf dny-3.1.1-macos-arm64.tar.gz -C package .
+              tar czf dny-3.2.0-macos-arm64.tar.gz -C package .
               ;;
           esac
       - uses: actions/upload-artifact@v4
         with:
-          name: dny-3.1.1-${{ matrix.platform }}
-          path: dny-3.1.1-${{ matrix.platform }}.*
+          name: dny-3.2.0-${{ matrix.platform }}
+          path: dny-3.2.0-${{ matrix.platform }}.*
           if-no-files-found: error
           retention-days: 14
 
   publish:
-    name: Publish Dny 3.1.1
-    if: github.event_name == 'push' && github.ref == 'refs/tags/v3.1.1'
+    name: Publish Dny 3.2.0
+    if: github.event_name == 'push' && github.ref == 'refs/tags/v3.2.0'
     needs: build
     runs-on: ubuntu-24.04
     permissions:
@@ -154,7 +173,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v5
         with:
-          pattern: dny-3.1.1-*
+          pattern: dny-3.2.0-*
           path: release
           merge-multiple: true
       - name: Verify packages and publish release
@@ -165,12 +184,12 @@ jobs:
         run: |
           set -euo pipefail
           cd release
-          files=(dny-3.1.1-windows-x64.zip dny-3.1.1-linux-x64.tar.gz dny-3.1.1-macos-arm64.tar.gz)
+          files=(dny-3.2.0-windows-x64.zip dny-3.2.0-linux-x64.tar.gz dny-3.2.0-macos-arm64.tar.gz)
           unzip -tq "${files[0]}"
           for package in "${files[@]:1}"; do tar -tzf "$package" >/dev/null; done
           sha256sum "${files[@]}" > SHA256SUMS.txt
           gh release create "$GITHUB_REF_NAME" --verify-tag --draft \
-            --title "Dny Manager 3.1.1 正式版" --notes-file ../native/RELEASE.md \
+            --title "Dny Manager 3.2.0 正式版" --notes-file ../native/RELEASE.md \
             "${files[@]}" SHA256SUMS.txt
           gh release download "$GITHUB_REF_NAME" --dir verify
           (cd verify && cmp ../SHA256SUMS.txt SHA256SUMS.txt && sha256sum -c SHA256SUMS.txt)

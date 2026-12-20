@@ -78,10 +78,20 @@ inline Palette palette(const std::string &id) {
     }
     // Android 11 has no Monet resources. Use the OS wallpaper metadata, never the image.
     auto xml = adb::root(id, R"(u=$(am get-current-user); case "$u" in ''|*[!0-9]*) exit 1;; esac
-head -c 4096 /data/system/users/"$u"/wallpaper_info.xml)");
+for f in /data/system/users/"$u"/wallpaper_info.xml /data/system/users/"$u"/wallpaper_info.xml.bak /data/system/users/"$u"/wallpaper_lock_info.xml;do
+    if [ -r "$f" ];then head -c 16384 "$f";fi
+done; true)");
     auto pos = xml.find("colorValue0=\"");
-    if (pos == xml.npos) return {};
-    uint32_t seed = uint32_t(std::stoll(xml.substr(pos+13)));
+    uint32_t seed=0;
+    if(pos!=xml.npos)seed=uint32_t(std::stoll(xml.substr(pos+13)));
+    else{
+        auto dump=adb::root(id,"dumpsys wallpaper | grep -i -m1 'WallpaperColors' || :");
+        auto mark=dump.find('#');
+        if(mark==dump.npos)return {};
+        auto hex=dump.substr(mark+1);hex.resize(std::min(hex.size(),hex.find_first_not_of("0123456789abcdefABCDEF")));
+        if(hex.size()!=6&&hex.size()!=8)return {};
+        seed=uint32_t(std::stoul(hex,nullptr,16));
+    }
     Palette result{{},2};
     for (int tint : {94,98,89,-80,-43,76,-28,64,-64,-36,75,
                      -86,-80,-70,87,67,-52,49,-51,82,56,-55}) {

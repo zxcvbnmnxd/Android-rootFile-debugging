@@ -3,7 +3,7 @@
     {"read_file","读取手机上的文本文件。","path:s max_bytes:i?"},
     {"write_file","把文本内容直接写到手机上的指定绝对路径。","path:s content:s"},
     {"mkdir","在手机上创建目录","path:s"},
-    {"delete_path","删除手机上的文件或目录。","path:s recursive:b?"},
+    {"delete_path","把手机上的文件或目录移入 Dny 回收站。","path:s recursive:b?"},
     {"find_files","在手机上按文件名通配符查找文件。","root:s name_glob:s max_results:i? offset:i?"},
     {"file_info","查看文件/目录的详细属性","path:s"},
     {"exists","轻量预检：路径在不在、是文件还是目录、多大。比 list_dir 便宜得多。","path:s"},

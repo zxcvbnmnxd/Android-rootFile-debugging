@@ -1,0 +1,86 @@
+import { Scheme, Hint, Title } from "controls.slint";
+import { LineEdit, TextEdit, Button, SegmentedButton } from "themed.slint";
+import { ListView } from "std-widgets.slint";
+export component Station inherits VerticalLayout {
+    in property <bool> en;
+    in-out property <int> tab;
+    in property <[string]> tasks;
+    in property <[string]> drafts;
+    in property <[string]> disks;
+    in property <[int]> bars;
+    in property <[int]> samples;
+    in property <string> output;
+    in property <string> progress;
+    in property <bool> active;
+    in property <bool> paused;
+    in property <bool> retry;
+    callback action(int,int,string);
+    spacing: 10px;
+    SegmentedButton {horizontal-stretch:0;
+        labels: root.en ? ["Queue","Shell","Monitor","Storage","Drafts","Setup"] : ["传输队列","终端","监控","存储","草稿","环境检测"];
+        current-index <=> root.tab;
+    }
+    if root.tab==0 : HorizontalLayout {
+        height:40px; spacing:8px;
+        Hint {horizontal-stretch:1; overflow:elide; text:root.progress;}
+        if root.active : Button {horizontal-stretch:0;text:root.paused ? (root.en?"Resume":"继续") : (root.en?"Pause":"暂停");clicked=>{root.action(3,0,"");}}
+        if root.active : Button {horizontal-stretch:0;text:root.en?"Cancel":"取消当前";clicked=>{root.action(4,0,"");}}
+        if root.retry && !root.active : Button {horizontal-stretch:0;text:root.en?"Retry":"重试";clicked=>{root.action(5,0,"");}}
+        Button {horizontal-stretch:0;text:root.en?"Start queue":"启动队列";enabled:root.tasks.length>0 && !root.active;clicked=>{root.action(2,0,"");}}
+    }
+    if root.tab==0 && root.tasks.length==0 : Hint {text:root.en?"Choose Queue in a transfer confirmation.":"队列为空。在传输确认框中选择「加入队列」。";}
+    if root.tab==0 : ListView {
+        for task[i] in root.tasks: HorizontalLayout {
+            height:62px;spacing:6px;alignment:center;
+            Hint {text:(i+1)+"   "+task;overflow:elide;horizontal-stretch:1;}
+            Button {horizontal-stretch:0;text:root.en?"Up":"上移";enabled:i>0;clicked=>{root.action(-1,i,"");}}
+            Button {horizontal-stretch:0;text:root.en?"Down":"下移";enabled:i+1<root.tasks.length;clicked=>{root.action(1,i,"");}}
+            Button {horizontal-stretch:0;text:root.en?"Cancel":"取消";secondary:true;clicked=>{root.action(0,i,"");}}
+        }
+    }
+    if root.tab==1 : HorizontalLayout {
+        height:40px;spacing:8px;
+        Hint {text:"ADB Shell   ·   sh -i"; horizontal-stretch:1;}
+        Button {horizontal-stretch:0;text:"Ctrl+C";clicked=>{root.action(11,0,"");}}
+        Button {horizontal-stretch:0;text:root.en?"Disconnect":"断开";clicked=>{root.action(12,0,"");}}
+    }
+    if root.tab==2 : Rectangle {
+        height:100px;clip:true;background:Scheme.background;border-radius:12px;
+        for sample[i] in root.samples:Rectangle {
+            width:parent.width/60 - 2px; x:i*parent.width/60;
+            height:max(2px,parent.height*sample/100);y:parent.height - self.height;background:Scheme.primary;
+        }
+        Hint {x:12px;y:6px;text:"CPU %";}
+    }
+    if root.tab==3 : HorizontalLayout {
+        height:40px; spacing:10px;
+        Hint {horizontal-stretch:1; text:root.en?"Select Scan to measure storage":"选择扫描，统计目录实际占用空间";}
+        Button {horizontal-stretch:0;text:"/sdcard";clicked=>{root.action(30,0,"/sdcard");}}
+        Button {horizontal-stretch:0;text:"/data";clicked=>{root.action(30,0,"/data");}}
+    }
+    if root.tab==3 : ListView {
+        for item[i] in root.disks:Rectangle {
+            height:40px;
+            Rectangle {height:34px;width:parent.width*root.bars[i]/1000;background:Scheme.selected;border-radius:6px;}
+            Hint {x:10px;text:item;color:Scheme.ink;overflow:elide;}
+        }
+    }
+    if root.tab==4 : ListView {
+        for item[i] in root.drafts:HorizontalLayout {
+            height:54px;spacing:8px;Hint {text:item;horizontal-stretch:1;overflow:elide;}
+            Button {horizontal-stretch:0;text:root.en?"Compare":"对比";clicked=>{root.action(40,i,"");}}
+            Button {horizontal-stretch:0;text:root.en?"Recover copy":"恢复到下载目录";clicked=>{root.action(41,i,"");}}
+        }
+    }
+    if root.tab==5 : HorizontalLayout {
+        height:40px;spacing:8px;
+        Hint {horizontal-stretch:1;text:root.en?"1. Install ADB   2. Enable USB debugging   3. Allow Root":"1. 安装 ADB    2. 开启 USB 调试并信任电脑    3. 授予 Root";}
+        Button {horizontal-stretch:0;text:root.en?"Check":"重新检测";clicked=>{root.action(50,0,"");}}
+    }
+    if root.tab>0 : TextEdit {text:root.output; read-only:true;follow:root.tab==1;}
+    if root.tab==1 : HorizontalLayout {
+        height:52px;spacing:10px;
+        cmd:=LineEdit {horizontal-stretch:1;placeholder-text:"$";accepted=>{root.action(10,0,self.text);self.text="";}}
+        Rectangle {width:100px;Button {width:parent.width;y:(parent.height - self.height)/2;text:root.en?"Send":"发送";clicked=>{root.action(10,0,cmd.text);cmd.text="";}}}
+    }
+}

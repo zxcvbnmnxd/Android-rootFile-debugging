@@ -10,7 +10,7 @@
 #include <iostream>
 
 int main(int argc, char **argv) {
-    if (argc != 2 && !(argc==3 && std::string_view(argv[2])=="--trash")) return 2;
+    if (argc != 2 && !(argc==3 && (std::string_view(argv[2])=="--trash"||std::string_view(argv[2])=="--next"))) return 2;
     using namespace files;
     std::string id = argv[1];
     auto dir = adb::run({"-s", id, "shell", "-T", "mktemp -d /data/local/tmp/dny.XXXXXXXX"});
@@ -19,6 +19,47 @@ int main(int argc, char **argv) {
         dir.substr(20).find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789") != dir.npos)
         return 3;
     try {
+        if(argc==3 && std::string_view(argv[2])=="--next"){
+            struct Cleanup {std::string id,dir;~Cleanup(){try{adb::root(id,"rm -rf "+adb::quote(dir));}catch(...){}}} cleanup{id,dir};
+            auto run=[&](std::string command){return adb::root(id,"cd "+adb::quote(dir)+" && "+command);};
+            run("mkdir in out && echo first > in/f && dd if=/dev/zero of=in/data bs=1024 count=5100 2>/dev/null");
+            Task t{Copy,id,dir,child(dir,"out"),{"in"}};
+            std::atomic_bool stop=false,pause=false;
+            try {stream_file(t,"in",[&](int p,double,double){if(p>0&&p<90)stop=true;},stop,pause);}catch(...){}
+            if(!stop||t.tree.empty()||t.partial.empty())throw std::runtime_error("no checkpoint");
+            stop=false; t=resume(snapshot(t,0));
+            stream_file(t,"in",[](int,double,double){},stop,pause);
+            run("cmp in/data out/in/data && cmp in/f out/in/f && echo changed > in/f && echo keep > out/in/keep");
+            t.overwrite=true;t.renamed["in"]="in (1)";
+            std::string backup;
+            stream_file(t,"in",{},stop,pause,[&](auto path){backup=path;});
+            if(backup.empty())throw std::runtime_error("no backup");
+            run("test $(cat out/in/f) = changed && test $(cat out/in/keep) = keep && test $(cat "+adb::quote(backup+"/f")+") = first");
+            run("printf abcdefghi > part");
+            Task page{Save,id,dir,"",{"part"}};
+            page.offset=3;page.truncated=true;page.original="defghi";page.argument="xyz";
+            save(page,child(dir,"part"));
+            run("test $(cat part) = abcxyz");
+            page.offset=0;page.truncated=false;page.original="abcxyz";page.argument="final";
+            backup.clear();page.backup=[&](auto p){backup=p;};
+            save(page,child(dir,"part"));
+            if(backup.empty())throw std::runtime_error("no editor backup");
+            run("test $(cat part) = final && test $(cat "+adb::quote(backup)+") = abcxyz");
+            run("printf '\\000\\001\\377' > test.dat");
+            Task sample{Edit,id,dir,"",{"test.dat"}};
+            if(!read_page(sample,stop,true)||sample.encoding!=5||hex_view(sample.original)!="00 01 FF")throw std::runtime_error("binary fallback");
+            sample.argument=hex_bytes("AB 01 FF",3);
+            sample.backup=[&](auto p){backup=p;};
+            save(sample,child(dir,"test.dat"));
+            if(read(id,child(dir,"test.dat"),nullptr,true)!=sample.argument||read(id,backup,nullptr,true)!=sample.original)throw std::runtime_error("binary save");
+            for(auto bad:{"AB","AB 01 ZZ","AB 01 FF 0"}){
+                bool refused=false;
+                try{hex_bytes(bad,3);}catch(...){refused=true;}
+                if(!refused)throw std::runtime_error("invalid hex accepted");
+            }
+            std::cout<<"binary checks OK\n";
+            std::cout<<"resumed folder, merge, backup and chunk OK\n";return 0;
+        }
         if(argc==3) {
             adb::root(id,"cd "+adb::quote(dir)+" && mkdir collection && echo sample > collection/one && echo note > note.txt");
             Task move{Delete,id,dir};

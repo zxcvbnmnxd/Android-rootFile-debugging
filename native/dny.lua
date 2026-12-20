@@ -25,10 +25,7 @@ local eol = initial:sub(-1) == "\n"
 initial = nil
 local prefs = assert(read(USERDIR .. PATHSEP .. "appearance"))
 local zh = prefs:sub(1,2) == "zh"
-local numbers = {}
-for num in prefs:gmatch("%d+") do table.insert(numbers, tonumber(num)) end
-local function color(i) return {numbers[i],numbers[i+1],numbers[i+2],255} end
-local accent, surface, ink = color(2), color(5), color(8)
+local accent, surface, ink = {156,191,255,255}, {17,18,21,255}, {228,231,238,255}
 local function mix(tone, n)
   local c = {0,0,0,255}
   for i=1,3 do c[i]=math.floor(surface[i]*(1-n)+tone[i]*n) end
@@ -39,13 +36,6 @@ style.text, style.accent, style.caret = ink, accent, accent
 style.dim, style.divider, style.line_number = mix(ink,.6), mix(ink,.18), mix(ink,.66)
 style.selection, style.line_highlight, style.line_number2 = mix(accent,.24), mix(accent,.07), accent
 style.syntax.normal, style.syntax.symbol, style.syntax.keyword = ink, ink, accent
-if numbers[1] == 0 then
-  local common = require "core.common"
-  for k,v in pairs {keyword2="#92400e",number="#9d174d",literal="#9d174d",
-      string="#166534",operator="#075985",["function"]="#075985",comment="#526070"} do
-    style.syntax[k] = {common.color(v)}
-  end
-end
 for _,path in ipairs {
     (os.getenv("WINDIR") or "C:/Windows").."/Fonts/msyh.ttc",
     "/System/Library/Fonts/PingFang.ttc",
@@ -61,13 +51,15 @@ for _,path in ipairs {
   end
 end
 local function msg(c,e) return zh and c or e end
+local hex = read(USERDIR .. PATHSEP .. "hex") == "1"
+local hex_count = hex and #(read(file):gsub("%s","")) or 0
 local state = ""
 local function bound(doc)
   return doc.abs_filename and system.absolute_path(doc.abs_filename)==file
 end
 local old_name, old_filename = View.get_name, View.get_filename
 function View:get_name()
-  if bound(self.doc) then return target:match("[^/]+$") .. (self.doc:is_dirty() and "*" or "") end
+  if bound(self.doc) then return (hex and "[HEX] " or "") .. target:match("[^/]+$") .. (self.doc:is_dirty() and "*" or "") end
   return old_name(self)
 end
 function View:get_filename()
@@ -86,6 +78,10 @@ function Doc:save(...)
   if not eol then
     data = data:gsub("\r?\n$", "")
     write(file,data)
+  end
+  if hex and (data:find("[^%x%s]") or #(data:gsub("%s","")) ~= hex_count) then
+    core.error("%s",msg("十六进制格式错误或字节数改变，未同步","Invalid hex or changed byte count. Not synced."))
+    return
   end
   if read(dir.."closed") then
     state = msg("  ·  仅本地草稿","  ·  Local draft only")

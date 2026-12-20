@@ -49,6 +49,21 @@ async def check(base):
                 assert (await client.call_tool(name, {})).model_dump(by_alias=True)["isError"]
             policy.write_text('[]')
             assert "ci-phone" in await call("device_info", {})
+            mode=base/"mcp-mode.json"
+            mode.write_text("1")
+            assert not {"ui_run_file","delete_path","write_file"} & {t.name for t in (await client.list_tools()).tools}
+            assert (await client.call_tool("ui_theme",{"theme":"light"})).model_dump(by_alias=True)["isError"]
+            mode.write_text("2")
+            for decision in ["deny","allow"]:
+                task=asyncio.create_task(client.call_tool("ui_theme",{"theme":"light"}))
+                for _ in range(60):
+                    pending=list((base/"approvals").glob("*.ask"))
+                    if pending: break
+                    await asyncio.sleep(0.05)
+                assert pending and "ui_theme" in pending[0].read_text()
+                pending[0].with_suffix(".reply").write_text(decision)
+                assert bool((await task).model_dump(by_alias=True)["isError"])==(decision=="deny")
+            mode.write_text("0")
             log = " ".join(f.read_text() for f in (base/"mcp-log").glob("*.log"))
             assert "HTTP  ui_panels  denied" in log and "notes.txt" not in log
             print(f"MCP passed: {len(names)} tools, device_info, list_dir")

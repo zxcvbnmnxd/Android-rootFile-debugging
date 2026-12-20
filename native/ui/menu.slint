@@ -1,4 +1,4 @@
-import { ScrollView } from "std-widgets.slint";
+
 import { Scheme, Sheet } from "controls.slint";
 
 component Action inherits Rectangle {
@@ -32,18 +32,19 @@ export component FileMenu inherits Sheet {
     callback command(int);
     in property <length> max-menu-height;
     width: 246px;
-    height: min(root.max-menu-height, content.preferred-height + 34px);
+    height: min(root.max-menu-height, content.preferred-height + 12px);
     border-radius: 16px;
     drop-shadow-blur: 18px;
     drop-shadow-color: #0002;
     drop-shadow-offset-y: 4px;
-    view := ScrollView {
+    view := Flickable {
+
         x: 6px; y: 6px;
         width: parent.width - 12px; height: parent.height - 12px;
-        content-width: self.visible-width;
+        content-width: self.width;
         content-height: content.preferred-height;
         content := VerticalLayout {
-            width: view.visible-width;
+            width: view.width;
             height: self.preferred-height;
             if root.more : Action { label: @tr("‹  Back"); chosen => { root.more = false; view.content-y = 0px; } }
             if !root.more && (root.can-retry) : Action { label: @tr("Retry remaining transfers…"); chosen => { root.command(41); } }

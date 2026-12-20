@@ -47,6 +47,14 @@ with tempfile.TemporaryDirectory() as tmp:
     assert deny[1]["result"]["isError"]
     logs=" ".join(p.read_text() for p in (base/"mcp-log").glob("*.log"))
     assert "device_info  denied" in logs and "upload_files  ok" in logs and "test.txt" not in logs
+    mode=base/"mcp-mode.json"
+    mode.write_text("1")
+    policy.write_text("[]")
+    checks=run([request("tools/list"),request("tools/call", name="delete_path", arguments={"path":"/tmp/test"}),info])
+    allowed={t["name"] for t in checks[0]["result"]["tools"]}
+    assert "read_file" in allowed and not allowed & {"delete_path","write_file","upload","dumpsys","download"}
+    assert checks[1]["result"]["isError"] and not checks[2]["result"]["isError"]
+    mode.write_text("0")
     policy.write_text("broken")
     assert not run([request("tools/list")])[0]["result"]["tools"]
     policy.write_text("[]")

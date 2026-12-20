@@ -32,8 +32,8 @@ int main() try {
         !(Version::parse("3.0.0-beta")<Version::parse("3.0.0")) ||
         Version::parse("3.1.0")<Version::parse("3.0.99") ||
         Version::parse("3.0.1")<Version::parse("v3.0.1+build")) return 10;
-    if (preferences::select_release({{"tag_name","v3.1.1"}}).tag!="-" ||
-        preferences::select_release({{"tag_name","v3.1.2"}}).tag!="v3.1.2") return 18;
+    if (preferences::select_release({{"tag_name","v3.2.0"}}).tag!="-" ||
+        preferences::select_release({{"tag_name","v3.2.1"}}).tag!="v3.2.1") return 18;
     if (!admin::package("com.example.app") || admin::package("a.b; rm")) return 11;
     int enc=4;
     auto blob=files::convert_text("中文",enc,true);

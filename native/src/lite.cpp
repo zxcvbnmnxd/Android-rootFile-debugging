@@ -1,4 +1,6 @@
 #include "lite.hpp"
+#include "jobs.hpp"
+#include "access.hpp"
 #include "download.hpp"
 #include "text_pages.hpp"
 #include <fstream>
@@ -112,11 +114,14 @@ struct Session {
             auto data=read(snapshot());
             files::validate_text(data);
             if (data.find('\0')!=data.npos || identity(task.device)!=serial) return false;
-            task.argument=files::convert_text(data,task.encoding,true);
+            task.argument=task.encoding==5?files::hex_bytes(data,task.original.size()):files::convert_text(data,task.encoding,true);
             if (task.argument.size()>files::limit) return false;
             auto current=files::read(task.device,remote,nullptr,true);
             if (current!=task.argument) {
                 if (current!=task.original) return false;
+                task.backup=[id=task.device](const std::string &old){
+                    files::store_json(access_log::root()/"trash-inbox"/(access_log::nonce()+".json"),files::Json::array({id,old}));
+                };
                 files::save(task,remote);
                 if (files::read(task.device,remote,nullptr,true)!=task.argument) return false;
             }
@@ -134,7 +139,7 @@ bool Bridge::open(const files::Task &t,const std::string &serial,const std::stri
         s->remote=files::child(t.folder,t.names.front());
         s->task={files::Save,t.device,t.folder};
         s->task.encoding=t.encoding;
-        s->task.original=files::convert_text(t.original,s->task.encoding,true);
+        s->task.original=t.encoding==5?t.original:files::convert_text(t.original,s->task.encoding,true);
         s->en=appearance.starts_with("en");
         s->dir=files::temporary_folder(fs::absolute(drafts));
         auto profile=s->dir/"profile";
@@ -147,8 +152,9 @@ bool Bridge::open(const files::Task &t,const std::string &serial,const std::stri
         auto ext=utf(fs::u8path(t.names.front()).extension());
         if (ext.size()<2 || ext.size()>18 || !std::all_of(ext.begin()+1,ext.end(),[](unsigned char c){return std::isalnum(c);})) ext=".txt";
         // A phone filename must never become a Lua project configuration file.
+        if(t.encoding==5){ext=".dnyhex";write(profile/"hex","1");}
         s->file=s->dir/"work"/("document"+ext);
-        write(s->file,t.original);
+        write(s->file,t.encoding==5?files::hex_view(t.original):t.original);
         sessions.push_back(s);
         if (s->process.start(program(bundle),s->file,profile)) return true;
         sessions.pop_back();
@@ -188,7 +194,7 @@ std::vector<Event> Bridge::poll() {
                 return false;
             }
             auto data=read(s.file);
-            if (!s.failed && files::convert_text(data,s.task.encoding,true)==s.task.original) {
+            if (!s.failed && (s.task.encoding==5?files::hex_bytes(data,s.task.original.size()):files::convert_text(data,s.task.encoding,true))==s.task.original) {
                 if (!fs::exists(s.dir/"ready"))
                     events.push_back({{}, {}, s.en?"Lite XL failed to start. Disable it in Settings.":"Lite XL 启动失败，可在设置中关闭。"});
                 fs::remove_all(s.dir);

@@ -1,4 +1,5 @@
 export global Scheme {
+    in property <length> extra:0px;
     in property <bool> dark;
     out property <color> on-primary: dark ? background : #ffffff;
     in property <int> theme;
@@ -89,7 +90,7 @@ export component Destination inherits Rectangle {
         y: 42px;
         height: 18px;
         text: root.caption;
-        font-size: 12px;
+        font-size: 12px + Scheme.extra;
         font-weight: root.active ? 700 : 500;
         color: root.active ? Scheme.ink : Scheme.muted;
         horizontal-alignment: center;
@@ -125,7 +126,7 @@ export component Title inherits Text {
 }
 
 export component Hint inherits Text {
-    font-size: 13px;
+    font-size: 13px + Scheme.extra;
     color: Scheme.muted;
     vertical-alignment: center;
 }

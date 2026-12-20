@@ -128,7 +128,7 @@ export component Button inherits Pressable {
         width: parent.width - self.x - (root.truncate-label ? 14px : 0px);
         overflow: root.truncate-label ? elide : clip;
         text: root.text;
-        font-size: 14px;
+        font-size: 14px + Scheme.extra;
         font-weight: 600;
         color: !root.enabled ? Scheme.muted : root.destructive ? (Scheme.dark ? #690005 : #ffffff) : root.secondary ? Scheme.on-selected : Scheme.on-primary;
         horizontal-alignment: center;
@@ -228,15 +228,25 @@ export component LineEdit inherits Rectangle {
         x: 14px; width: parent.width - 28px;
         text: root.placeholder-text;
     }
-    field := TextInput {
-        input-type: root.secret ? InputType.password : InputType.text;
+    private property <length> shift;
+    clipper := Rectangle {
         x: 14px; width: parent.width - (root.text == "" ? 28px : 64px);
+        clip:true;
+        field := TextInput {
+        input-type: root.secret ? InputType.password : InputType.text;
+        width:max(parent.width,self.preferred-width + 8px);
+        x: min(0px,max(parent.width - self.width, -root.shift));
+        cursor-position-changed(pos)=>{
+            if pos.x + self.x < 0px { root.shift=pos.x; }
+            else if pos.x + self.x + 6px > parent.width { root.shift=pos.x + 6px - parent.width; }
+        }
         height: parent.height;
-        font-size: 15px;
+        font-size: 15px + Scheme.extra;
         vertical-alignment: center; color: Scheme.ink;
         selection-background-color: Scheme.primary;
         selection-foreground-color: Scheme.on-primary;
         accepted => { root.accepted(); }
+        }
     }
     if root.text != "" : IconAction {
         x: parent.width - 44px; y: 8px;

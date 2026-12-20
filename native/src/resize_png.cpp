@@ -35,7 +35,7 @@ std::string resize_png(const std::string &png,double scale,int max_width) {
     bool heif=png.size()>=12 && png.compare(4,4,"ftyp")==0;
     using Buffer=std::unique_ptr<unsigned char,decltype(&stbi_image_free)>;
     Buffer pixels(nullptr,stbi_image_free);
-    if (heif && png.size()<=32*1024*1024) pixels.reset(photo_decode::decode(png,w,h));
+    if (heif && png.size()<=96*1024*1024) pixels.reset(photo_decode::decode(png,w,h));
     if (!std::isfinite(scale) || scale<0.1 || scale>1 || max_width<1 || png.size()>128*1024*1024 ||
         !(pixels || (webp?WebPGetInfo(data,png.size(),&w,&h):stbi_info_from_memory(data,int(png.size()),&w,&h,nullptr))) || w<=0 || h<=0 ||
         int64_t(w)*h>40000000) throw std::runtime_error("Invalid screenshot or scale");
