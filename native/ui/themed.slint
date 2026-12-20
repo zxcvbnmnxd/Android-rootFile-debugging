@@ -75,7 +75,7 @@ export component SegmentedButton inherits Rectangle {
             animate background { duration: 140ms; }
             Rectangle {
                 background: Scheme.primary;
-                opacity: parent.pressed ? 0.16 : parent.hovered ? 0.08 : 0;
+                opacity: parent.pressed ? 0.16 : parent.focused ? 0.12 : parent.hovered ? 0.08 : 0;
                 animate opacity { duration: 100ms; }
             }
             if i > 0 : Rectangle { x: 0px; width: 1px; background: Scheme.muted; }
@@ -94,10 +94,6 @@ export component SegmentedButton inherits Rectangle {
                 width: parent.width - self.x; height: parent.height;
                 horizontal-alignment: center; vertical-alignment: center;
                 color: parent.selected ? Scheme.on-selected : Scheme.ink;
-            }
-            if self.focused : Rectangle {
-                width: parent.width - 32px; height: 2px; y: parent.height - 4px;
-                background: Scheme.primary;
             }
         }
     }

@@ -1,4 +1,4 @@
-# Dny Manager 3.1.0 · C++ 正式版
+# Dny Manager 3.1.1 · C++ 正式版
 
 升级前请阅读[从 2.0 或 3.0 升级到 3.1](MIGRATION.md)。
 

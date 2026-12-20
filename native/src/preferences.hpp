@@ -77,7 +77,7 @@ inline Release select_release(const nlohmann::json &data) {
     Release r;
     try {
         r.tag=data.at("tag_name").get<std::string>();
-        if (!(Version::parse("3.1.0")<Version::parse(r.tag))) return {"-"};
+        if (!(Version::parse("3.1.1")<Version::parse(r.tag))) return {"-"};
 #if defined(_WIN32) && defined(_M_X64)
         std::string suffix="-windows-x64.zip";
 #elif defined(__APPLE__) && defined(__aarch64__)

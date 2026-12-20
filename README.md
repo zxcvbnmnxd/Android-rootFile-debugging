@@ -1,10 +1,10 @@
-# Dny 管理器 3.1.0 正式版
+# Dny 管理器 3.1.1 正式版
 
 [查看更新日志](native/CHANGELOG.md)
 
 Dny 3.1 使用 C++20 和 Slint，随包提供 Lite XL、Dny 编辑插件和独立 MCP 服务，支持 Windows x64、Linux x64 和 macOS Apple Silicon。使用预编译包时无需安装 Python。首次升级请保留 2.0，并在连接手机前准备好旧书签。
 
-**[从 2.0 或 3.0 升级到 3.1](native/MIGRATION.md)** · [使用与构建说明](native/README.md) · [下载正式版](https://github.com/zxcvbnmnxd/Android-rootFile-debugging/releases/tag/v3.1.0)
+**[从 2.0 或 3.0 升级到 3.1](native/MIGRATION.md)** · [使用与构建说明](native/README.md) · [下载正式版](https://github.com/zxcvbnmnxd/Android-rootFile-debugging/releases/tag/v3.1.1)
 
 ## 2.0 旧版使用说明
 

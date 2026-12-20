@@ -10,13 +10,13 @@
 
 ## 1. 选包并启动
 
-从 [GitHub Releases](https://github.com/zxcvbnmnxd/Android-rootFile-debugging/releases/tag/v3.1.0) 下载下方对应平台的文件，核对 SHA256SUMS.txt 后完整解压。
+从 [GitHub Releases](https://github.com/zxcvbnmnxd/Android-rootFile-debugging/releases/tag/v3.1.1) 下载下方对应平台的文件，核对 SHA256SUMS.txt 后完整解压。
 
 | 平台 | 平台包 | 在解压目录中启动 |
 | --- | --- | --- |
-| Windows x64 | `dny-3.1.0-windows-x64.zip` | 双击 `dny.exe` |
-| Linux x64 | `dny-3.1.0-linux-x64.tar.gz` | `./dny` |
-| macOS Apple Silicon | `dny-3.1.0-macos-arm64.tar.gz` | `./dny` |
+| Windows x64 | `dny-3.1.1-windows-x64.zip` | 双击 `dny.exe` |
+| Linux x64 | `dny-3.1.1-linux-x64.tar.gz` | `./dny` |
+| macOS Apple Silicon | `dny-3.1.1-macos-arm64.tar.gz` | `./dny` |
 
 保留程序旁的 Slint 动态库。预编译包无需 Python 和编译器，仍需将 Android SDK Platform-Tools 中的 `adb` 加入应用可用的 `PATH`。Linux 需要图形桌面和 GTK 3，压缩解压另需 `bsdtar`。macOS 包为命令行启动的构建，未做 Apple 公证。Intel Mac 暂无对应构建。
 
