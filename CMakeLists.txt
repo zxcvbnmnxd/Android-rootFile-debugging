@@ -170,7 +170,8 @@ endif()
 target_sources(dny PRIVATE native/src/lite.cpp)
 install(TARGETS dny RUNTIME DESTINATION .)
 find_package(Python3 COMPONENTS Interpreter)
-if(Python3_Interpreter_FOUND)
+option(DNY_BUILD_BRIDGE "Build Android helper locally" ON)
+if(DNY_BUILD_BRIDGE AND Python3_Interpreter_FOUND)
     add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/helper/stamp"
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/native/bridge.py" "${CMAKE_BINARY_DIR}/helper"
         COMMAND "${CMAKE_COMMAND}" -E touch "${CMAKE_BINARY_DIR}/helper/stamp"
