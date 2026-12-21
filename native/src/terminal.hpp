@@ -43,8 +43,48 @@ inline bool supported(const files::Task &task) {
     catch (...) { return false; }
 }
 
-inline void open(const files::Task &task, bool chinese) {
-    auto args = arguments(task, chinese);
+inline std::vector<std::string> tool_arguments(const std::string &device,int tool,bool chinese) {
+    if(device.empty())throw std::invalid_argument("device unavailable");
+    std::vector<std::string> args={"-s",device,"shell","-tt"};
+    if(tool==1)return args; // Normal interactive adb shell; no automatic elevation.
+    std::string script;
+    switch(tool){
+    case 2: script=R"sh(
+while :; do
+    printf '\033[2J\033[H'
+    echo 'Dny | Monitor   (Ctrl+C to stop)'
+    top -b -n 1 -m 8
+    echo 'Memory'; head -3 /proc/meminfo
+    echo 'GPU'; for f in /sys/class/kgsl/kgsl-3d0/gpu_busy_percentage /sys/class/kgsl/kgsl-3d0/devfreq/cur_freq /sys/class/devfreq/*gpu*/cur_freq /sys/kernel/ged/hal/gpu_utilization; do
+        if [ -r "$f" ];then echo "$f  $(cat "$f")";fi
+    done
+    dumpsys battery | grep temperature
+    for d in /sys/class/thermal/thermal_zone*;do
+        if [ -r "$d/temp" ];then echo "$(cat "$d/type")   $(cat "$d/temp")";fi
+    done | head -8
+    sleep 2
+done)sh";break;
+    case 3: script=R"sh(
+df -h /data /sdcard
+while :; do
+    printf '\nScan storage: 1 /sdcard   2 /data   Enter to finish > '
+    IFS= read -r choice || break
+    case "$choice" in 1) dir=/sdcard;; 2) dir=/data;; *)break;; esac
+    echo "Scanning $dir ..."
+    (cd "$dir" && du -kx -d 1 . 2>/dev/null | sort -nr | head -51 | awk '{printf "%9.1f MiB  ",$1/1024; $1=""; print}')
+done)sh";break;
+    case 5: script="id; getprop ro.product.model; getprop ro.build.version.release; echo TCP; getprop service.adb.tcp.port; ip -4 addr; ip route";break;
+    case 12: script="exec logcat -v threadtime -v color -T 500";break;
+    case 14: script="ip addr show; ip route show; if command -v ss >/dev/null; then ss -lntu; fi";break;
+    case 15: script="df -h; cat /proc/partitions";break;
+    default: throw std::invalid_argument("unknown tool");
+    }
+    auto command="su -c "+adb::quote(script);
+    if(tool!=3)command+=chinese?"\nprintf '\\n按回车键关闭…'; IFS= read -r answer":"\nprintf '\\nPress Enter to close...'; IFS= read -r answer";
+    args.push_back(command);
+    return args;
+}
+inline void console(std::vector<std::string> args) {
 #ifdef _WIN32
     auto [exe, command] = adb::windows_command(args);
     STARTUPINFOW si{};
@@ -74,7 +114,10 @@ end run)apple", "--"};
 #else
     for (std::vector<std::string> launcher : {
             std::vector<std::string>{"gnome-terminal", "--window", "--"},
-            {"konsole", "-e"}, {"xfce4-terminal", "--window", "-x"},
+            {"konsole", "-e"},
+            // The existing Xfce terminal server uses its own PATH, which may
+            // not include the platform-tools directory supplied by Dny's launcher.
+            {"xfce4-terminal", "--disable-server", "--window", "-x"},
             {"x-terminal-emulator", "-e"}, {"xterm", "-e"}}) {
         launcher.push_back("adb");
         launcher.insert(launcher.end(), args.begin(), args.end());
@@ -82,5 +125,8 @@ end run)apple", "--"};
     }
     throw std::runtime_error("no terminal emulator found");
 #endif
+}
+inline void open(const files::Task &task,bool chinese){
+    console(arguments(task,chinese));
 }
 } // namespace terminal

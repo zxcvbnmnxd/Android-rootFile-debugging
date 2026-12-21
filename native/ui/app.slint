@@ -7,7 +7,7 @@ import { Pane, Entry } from "pane.slint";
 export { Entry }
 
 export struct AccessRow { name:string, note:string, allowed:bool }
-export struct TrashRow { path:string, size:string, folder:bool }
+export struct TrashRow { name:string, path:string, size:string, folder:bool }
 export struct Token { value: string, style: int }
 export struct Bookmark { group-id: int, device: string, first: bool, collapsed: bool, path: string, category: string, note: string }
 
@@ -373,6 +373,14 @@ export component App inherits Window {
     in property <string> audit;
     in property <bool> policy-error;
     in property <string> cache-size;
+    in-out property <bool> file-previews:true;
+    in-out property <bool> video-previews:false;
+    in-out property <int> preview-quality:1;
+    in-out property <int> cache-limit:2;
+    in property <bool> left-media;
+    in property <bool> right-media;
+    out property <int> viewport-rows:ceil(first.height / 44px);
+    callback save-previews();
     in property <string> bin-size;
     in property <string> bin-device;
     in property <[TrashRow]> bin-rows;
@@ -404,17 +412,21 @@ export component App inherits Window {
     in property <[int]> samples;
     in property <string> station-output;
     callback station-action(int,int,string);
+    in-out property <bool> external-tools:true;
+    callback launch-tool(int);
     callback settings-load();
     callback manage-mcp(int);
     callback save-players();
     in property <bool> player-picker;
     callback browse-player(bool);
     changed mcp-tab => { if root.mcp-tab == 1 { root.manage-mcp(-1); } }
-    callback restore-entry(int);
+    callback load-bin();
+    callback bin-action(int, int);
     callback clear-thumbs();
     changed page => {
         if root.page != 6 { root.live = false; }
         if root.page == 3 { root.settings-load(); }
+        if root.page == 9 { root.load-bin(); }
         if root.page == 7 { root.manage-mcp(-1); }
     }
     function load-tool() {
@@ -568,7 +580,7 @@ export component App inherits Window {
                 Destination {
                     caption: @tr("Settings");
                     glyph: @image-url("icons/settings.svg");
-                    active: root.page == 3 || root.page == 7;
+                    active: root.page == 3 || root.page == 7 || root.page == 9;
                     invoked => { root.page = 3; }
                 }
                 Destination {
@@ -584,6 +596,7 @@ export component App inherits Window {
                     visible: root.page == 0;
                     spacing: 14px;
                     first := Pane {
+                        reserve-preview:root.left-media;
                         DropArea {
                             width: parent.width; height: parent.height;
                             can-drop(event) => {
@@ -618,6 +631,7 @@ export component App inherits Window {
                         cutting: root.cutting;
                     }
                     second := Pane {
+                        reserve-preview:root.right-media;
                         DropArea {
                             width: parent.width; height: parent.height;
                             can-drop(event) => {
@@ -662,8 +676,13 @@ export component App inherits Window {
                             Title {
                                 font-size: 26px;
                                 horizontal-stretch: 1;
-                                text: root.page==8 ? (root.language==0?"工作台":"Workspace") : root.page == 5 ? @tr("History") : root.page == 1 ? @tr("Bookmarks") : root.page == 2 ?
+                                text: root.page == 9 ? @tr("Trash") : root.page==8 ? (root.language==0?"工作台":"Workspace") : root.page == 5 ? @tr("History") : root.page == 1 ? @tr("Bookmarks") : root.page == 2 ?
                                     @tr("Devices") : root.page == 6 ? @tr("Device tools") : root.page == 7 ? @tr("MCP access") : root.page == 3 ? @tr("Settings") : @tr("About");
+                            }
+                            if root.page==6 || root.page==8 : HorizontalLayout {
+                                horizontal-stretch:0; spacing:6px;
+                                Hint {text:root.language==0?"独立终端":"External terminal";}
+                                Switch {checked <=> root.external-tools;clicked=>{root.external-tools=!root.external-tools;root.display-settings(0);}}
                             }
                             if root.page==8 && root.station==1 : Button {horizontal-stretch:0;text:root.language==0?"复制到电脑":"Phone → PC";clicked=>{root.station-action(70,0,"");}}
                             if root.page==8 && root.station==1 : Button {horizontal-stretch:0;text:root.language==0?"粘贴到手机":"PC → Phone";clicked=>{root.station-action(71,0,root.paste-value());}}
@@ -672,7 +691,12 @@ export component App inherits Window {
                                 model:root.language==0?["自定义权限","只读模式","敏感操作询问"]:["Custom","Read only","Ask before changes"];
                                 selected(v)=>{root.audit-action(1);}
                             }
-                            if root.page == 7 : Button {
+                            if root.page == 9 : Button {
+                                horizontal-stretch: 0; text: @tr("Refresh");
+                                enabled: !root.bin-busy && !root.transferring && root.device-index >= 0;
+                                clicked => { root.load-bin(); }
+                            }
+                            if root.page == 7 || root.page == 9 : Button {
                                 text: @tr("Back to settings"); secondary: true; horizontal-stretch: 0;
                                 clicked => { root.page = 3; }
                             }
@@ -705,8 +729,52 @@ export component App inherits Window {
                             }
                         }
                         Rectangle { height: 1px; background: Scheme.line; }
+                        if root.page == 9 : VerticalLayout {
+                            spacing: 10px;
+                            HorizontalLayout {
+                                height: 44px; spacing: 10px;
+                                if root.bin-busy : Spinner {width:24px;height:24px;}
+                                Hint { horizontal-stretch:1; overflow:elide;
+                                    text:root.device-index<0 ? @tr("Connect a device first") : root.bin-busy ? @tr("Processing") :
+                                        root.bin-failed ? @tr("Could not measure trash") :
+                                        root.bin-rows.length + (root.language==0?" 项":" items") + "   ·   " + root.bin-size + "   ·   " + root.bin-device; }
+                                Hint { text: @tr("Auto-delete tracked items after 30 days"); }
+                                Switch { checked <=> root.expire; }
+                            }
+                            if !root.bin-busy && !root.bin-failed && root.device-index>=0 && root.bin-rows.length==0 : Hint {
+                                vertical-stretch:1; horizontal-alignment:center; text:root.language==0?"回收站为空":"Trash is empty";
+                            }
+                            bin-list := ListView {
+                                vertical-stretch:1;
+                                for item[i] in root.bin-rows : HorizontalLayout {
+                                    height:72px; spacing:10px; padding-right:18px; padding-top:16px; padding-bottom:16px;
+                                    Image { width:26px; image-fit:contain; colorize:Scheme.primary;
+                                        source:item.folder ? @image-url("../../svg/folder-svgrepo-com.svg") : @image-url("../../svg/file-horizontal-svgrepo-com.svg"); }
+                                    Rectangle {
+                                        horizontal-stretch:1; min-width:0px;
+                                        Title {y:0px;width:parent.width;height:20px;font-size:15px;overflow:elide;text:item.name;}
+                                        Hint {width:parent.width;y:22px;height:18px;overflow:elide;text:item.path;}
+                                        TouchArea {
+                                            y:-16px;height:parent.height + 32px;
+                                            property <length> origin;
+                                            pointer-event(e)=>{if e.kind==PointerEventKind.down {self.origin=bin-list.content-y - self.absolute-position.y - self.mouse-y;}}
+                                            moved=>{if self.pressed {bin-list.content-y=clamp(self.origin + self.absolute-position.y + self.mouse-y,min(0px,bin-list.visible-height - bin-list.content-height),0px);}}
+                                        }
+                                    }
+                                    Hint {width:94px;horizontal-alignment:right;text:item.size;}
+                                    Button {width:root.language==0?76px:94px;secondary:true;text:root.language==0?"信息":"Info";
+                                        enabled:!root.transferring && !root.bin-busy; clicked=>{root.bin-action(i,0);} }
+                                    Button {width:root.language==0?76px:94px;text:@tr("Restore");
+                                        enabled:!root.transferring && !root.bin-busy; clicked=>{root.bin-action(i,1);} }
+                                    Button {width:root.language==0?76px:94px;destructive:true;text:root.language==0?"删除":"Delete";
+                                        enabled:!root.transferring && !root.bin-busy; clicked=>{root.bin-action(i,2);} }
+                                }
+                            }
+                        }
                         if root.page==8 : Station {
                             en:root.language!=0;tab <=> root.station;
+                            external:root.external-tools;
+                            launch(i)=>{if i==5 && root.device-index<0 {root.station=5;}else {root.launch-tool(i);}}
                             tasks:root.tasks;drafts:root.drafts;output:root.station-output;
                             disks:root.disks;bars:root.bars;samples:root.samples;
                             active:root.batch-transfer && root.transferring;paused:root.paused;retry:root.can-retry;
@@ -718,6 +786,10 @@ export component App inherits Window {
                             SegmentedButton {
                                 labels: [@tr("Packages"), @tr("Processes"), "Logcat", @tr("Screenshot"), @tr("Network"), @tr("Partitions")];
                                 current-index <=> root.tool-index;
+                                select(i)=>{
+                                    if root.external-tools && (i==2 || i==4 || i==5) {root.launch-tool(i+10);}
+                                    else {root.tool-index=i;}
+                                }
                                 enabled: !root.tool-busy;
                             }
                             if root.tool-index < 3 : HorizontalLayout {
@@ -1219,31 +1291,8 @@ export component App inherits Window {
                                     heading: @tr("Trash");
                                     HorizontalLayout {
                                         height: 40px; spacing: 12px;
-                                        Title { font-size: 16px; horizontal-stretch: 1; overflow: elide;
-                                            text: root.device-index < 0 ? @tr("Connect a device first") : root.bin-busy ? @tr("Processing") :
-                                                root.bin-failed ? @tr("Could not measure trash") :
-                                                root.bin-size + "   ·   " + root.bin-rows.length + "   ·   " + root.bin-device; }
-                                        Button { horizontal-stretch: 0; text: @tr("Refresh"); secondary: true;
-                                            enabled: !root.bin-busy && root.device-index >= 0; clicked => { root.settings-load(); } }
-                                    }
-                                    if root.bin-rows.length > 0 : ListView {
-                                        height: min(224px,root.bin-rows.length*56px);
-                                        for entry[i] in root.bin-rows : HorizontalLayout {
-                                            height: 56px; padding-top: 8px; padding-bottom: 8px; spacing: 12px;
-                                            VerticalLayout {
-                                                horizontal-stretch: 1;
-                                                Hint { text: entry.path; color: Scheme.ink; overflow: elide; }
-                                                Hint { text: (entry.folder ? @tr("Folder") : @tr("File")) + "   ·   " + entry.size; }
-                                            }
-                                            IconAction { glyph: @image-url("icons/copy.svg"); caption: @tr("Copy path"); invoked => { root.copy-text(entry.path); } }
-                                            Button { horizontal-stretch: 0; text: @tr("Restore"); enabled: !root.transferring && !root.bin-busy;
-                                                clicked => { root.restore-entry(i); } }
-                                        }
-                                    }
-                                    HorizontalLayout {
-                                        height: 40px;
-                                        Title { font-size: 16px; horizontal-stretch: 1; text: @tr("Auto-delete tracked items after 30 days"); }
-                                        Switch { checked <=> root.expire; }
+                                        Hint { horizontal-stretch:1; overflow:elide; text: root.language==0 ? "查看已删除的文件和文件夹，管理自动清理" : "Manage deleted items and automatic cleanup"; }
+                                        Button { horizontal-stretch:0; text:root.language==0?"打开回收站":"Open trash"; clicked=>{root.page=9;} }
                                     }
                                 }
                                 GroupCard {
@@ -1282,7 +1331,24 @@ export component App inherits Window {
                                     }
                                     HorizontalLayout {
                                         height: 40px; spacing: 10px;
-                                        Hint { horizontal-stretch: 1; text: @tr("Thumbnail cache") + "   " + root.cache-size + " / 64 MiB"; }
+                                        Title {font-size:16px;horizontal-stretch:1;text:root.language==0?"图片缩略图":"Image thumbnails";}
+                                        Switch {checked <=> root.file-previews;clicked=>{root.file-previews=!root.file-previews;root.save-previews();}}
+                                    }
+                                    HorizontalLayout {
+                                        height:40px;spacing:10px;
+                                        Title {font-size:16px;horizontal-stretch:1;text:root.language==0?"视频首帧":"Video thumbnails";}
+                                        Switch {checked <=> root.video-previews;clicked=>{root.video-previews=!root.video-previews;root.save-previews();}}
+                                    }
+                                    HorizontalLayout {
+                                        height:44px;spacing:10px;
+                                        Title {font-size:16px;horizontal-stretch:1;text:root.language==0?"缩略图质量":"Thumbnail quality";}
+                                        ComboBox {width:170px;model:root.language==0?["流畅 · 80 px","标准 · 140 px","高清 · 224 px"]:["Low · 80 px","Normal · 140 px","High · 224 px"]; current-index <=> root.preview-quality;selected(v)=>{root.save-previews();}}
+                                    }
+                                    HorizontalLayout {
+                                        height:44px;spacing:10px;
+                                        Hint {horizontal-stretch:1;text:@tr("Thumbnail cache") + "   " + root.cache-size;}
+                                        Hint {text:root.language==0?"上限":"Limit";}
+                                        ComboBox {width:128px;model:["64 MiB","256 MiB","512 MiB","1 GiB"];current-index <=> root.cache-limit;selected(v)=>{root.save-previews();}}
                                         Button { text: @tr("Clear cache"); secondary: true; horizontal-stretch: 0; clicked => { root.clear-thumbs(); } }
                                     }
                                 }

@@ -69,10 +69,15 @@ int main(int argc, char **argv) {
             if(measured.size()!=2 || !measured[0].folder || measured[1].folder || measured[0].kib<0 || measured[1].kib<0)
                 throw std::runtime_error("trash measurement");
             for(auto &row:measured) {
+                if(inspect(id,row.entry,true).empty())throw std::runtime_error("trash info");
                 auto restore=bin_item(id,row.entry,Restore);
                 execute(restore,restore.names.at(0));
                 std::cout<<row.kib<<" KiB restored\n";
             }
+            adb::root(id,"cd "+adb::quote(dir)+" && echo temporary > purge-test");
+            execute(move,"purge-test",[&](auto path){entries.push_back(path);});
+            auto purge=bin_item(id,entries.back(),Purge);
+            execute(purge,purge.names.at(0));
             adb::root(id,"cd "+adb::quote(dir)+" && test $(cat collection/one) = sample && test $(cat note.txt) = note && rm collection/one note.txt && rmdir collection && rmdir "+adb::quote(dir));
             std::cout<<"file and directory verified and removed\n"; return 0;
         }

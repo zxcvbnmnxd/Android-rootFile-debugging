@@ -137,6 +137,8 @@ struct PaneState {
     std::string locate;
     Rows rows;
     Rows visible;
+    std::shared_ptr<slint::VectorModel<Entry>> model;
+    bool images=false,videos=false;
     std::vector<std::string> trail;
     std::map<std::string,float> positions;
     int cursor = -1;
@@ -236,11 +238,11 @@ std::vector<fs::path> legacy_locations(const char *program) {
 int main(int argc, char **argv) {
     const bool mcp_test=argc==2 && std::string_view(argv[1])=="--mcp-test" && std::getenv("DNY_EXPECT_FIXTURE");
     android_bridge::dex=program_folder(argv[0])/"dny-bridge.dex";
-    int font_step=1,scale_step=0;bool tray=false;
+    int font_step=1,scale_step=0;bool tray=false,external_tools=true;
     if(argc==1)try{
         auto cfg=files::load_json(settings_file().parent_path()/"display.json");
         if(cfg.is_object()){
-            font_step=std::clamp(cfg.value("font",1),0,3);scale_step=std::clamp(cfg.value("scale",0),0,5);tray=cfg.value("tray",false);
+            font_step=std::clamp(cfg.value("font",1),0,3);scale_step=std::clamp(cfg.value("scale",0),0,5);tray=cfg.value("tray",false);external_tools=cfg.value("external_tools",true);
             if(scale_step){
                 auto scale=std::to_string(.75+.25*scale_step);
 #ifdef _WIN32
@@ -252,7 +254,7 @@ int main(int argc, char **argv) {
         }
     }catch(...){}
     auto ui = App::create();
-    ui->set_font_step(font_step);ui->set_scale_step(scale_step);ui->set_tray(tray);
+    ui->set_font_step(font_step);ui->set_scale_step(scale_step);ui->set_tray(tray);ui->set_external_tools(external_tools);
 #ifdef _WIN32
     ui->set_code_font("Consolas");
 #elif defined(__APPLE__)
@@ -304,7 +306,9 @@ int main(int argc, char **argv) {
     }
     const bool ui_test = mcp_test || (argc > 1 && std::string_view(argv[1]) == "--ui-test");
     const bool fixture = ui_test && std::getenv("DNY_EXPECT_FIXTURE");
-    const auto config = fixture ? files::temporary_folder(fs::temp_directory_path()) / "preferences" : settings_file();
+    const bool check_directory=ui_test && argc==4 && std::string_view(argv[2])=="--check-thumbnails" && argv[3][0]=='/';
+    const bool preview_test=check_directory || (ui_test && argc>3 && std::string_view(argv[3])=="preview-list" && std::getenv("DNY_PREVIEW_FIXTURE"));
+    const auto config = (fixture||preview_test) ? files::temporary_folder(fs::temp_directory_path()) / "preferences" : settings_file();
     const bool first_setup = !fs::exists(config);
     bool monet = !ui_test;
     std::string key_text=preferences::defaults;
@@ -729,6 +733,9 @@ done)sh";
         pane.anchor = -1;
         update_selection(first);
         auto model = std::make_shared<slint::VectorModel<Entry>>(rows);
+        pane.model=model;
+        pane.images=std::any_of(rows.begin(),rows.end(),[](const auto &r){return r.kind==1;});
+        pane.videos=std::any_of(rows.begin(),rows.end(),[](const auto &r){return r.kind==2;});
         if (first) ui->set_left_rows(model);
         else ui->set_right_rows(model);
     };
@@ -1212,7 +1219,7 @@ done)sh";
                     }
                     return;
                 }
-                if (changed && ui->get_page()==3) ui->invoke_settings_load();
+                if (changed && ui->get_page()==9) ui->invoke_load_bin();
                 if (changed) { clear_tool(); clear_clipboard(); ui->set_can_retry(!remaining.names.empty() && attached(remaining.device)); }
                 ++generation; cache.clear();
                 tick=0; ui->set_memory(""); sync_colors();
@@ -1412,7 +1419,7 @@ done)sh";
     });
 
     std::atomic_uint photo_epoch=0;
-    files::ThumbCache thumbs(ui_test?fs::path{}:config.parent_path()/"thumbnails");
+    files::ThumbCache thumbs(ui_test&&!preview_test?fs::path{}:config.parent_path()/"thumbnails");
     std::map<std::string,std::string> gallery_stamps;
     auto player_file=config.parent_path()/"players.json";
     if(!ui_test) try {
@@ -1486,13 +1493,16 @@ done)sh";
             ui->set_audit(slint::SharedString(logs));
         }
     });
-    ui->on_clear_thumbs([&] {++photo_epoch;ui->set_cache_size(slint::SharedString(files::volume(thumbs.trim(0))));});
+#include "list_previews.inc"
+    ui->on_clear_thumbs([&] {recent_previews.clear();reset_previews(left,preview_left);reset_previews(right,preview_right);++photo_epoch;ui->set_cache_size(slint::SharedString(files::volume(thumbs.trim(0))));});
     std::vector<files::BinRow> bin_entries;
     std::future<void> bin_worker;
     std::string bin_id;
     ui->on_settings_load([&] {
         ui->invoke_manage_mcp(-1);
-        ui->set_cache_size(slint::SharedString(files::volume(thumbs.trim())));
+        ui->set_cache_size(slint::SharedString(files::volume(thumbs.trim(cache_bytes()))));
+    });
+    ui->on_load_bin([&] {
         if(ui->get_bin_busy()) return;
         bin_id=serial;
         ui->set_bin_device(slint::SharedString(serial));
@@ -1511,7 +1521,7 @@ done)sh";
                 if(closing->load()) return;
                 ui->set_bin_busy(false);
                 if(id!=serial || ui->get_device_index()<0) {
-                    if(ui->get_page()==3) ui->invoke_settings_load();
+                    if(ui->get_page()==9) ui->invoke_load_bin();
                     return;
                 }
                 ui->set_bin_failed(error);
@@ -1522,7 +1532,7 @@ done)sh";
                 for(auto &item:bin_entries) {
                     if(item.kib>=0) total+=uint64_t(item.kib)*1024;
                     else partial=true;
-                    rows.push_back({.path=slint::SharedString(item.path),
+                    rows.push_back({.name=slint::SharedString(item.path.substr(item.path.rfind('/')+1)),.path=slint::SharedString(item.path),
                         .size=slint::SharedString(item.kib>=0?files::volume(uint64_t(item.kib)*1024):"—"),.folder=item.folder});
                 }
                 ui->set_bin_size(slint::SharedString((partial?"≥ ":"")+files::volume(total)));
@@ -1547,7 +1557,7 @@ done)sh";
         auto epoch=photo_epoch.load();
         std::map<std::string,std::string> stamps;
         for(auto &[delta,path]:nearby) if (gallery_stamps.contains(path)) stamps[path]=gallery_stamps.at(path);
-        thumbnails=std::async(std::launch::async,[&,closing,id=editor.device,epoch,nearby,stamps=std::move(stamps),old=std::move(thumbnails)] {
+        thumbnails=std::async(std::launch::async,[&,closing,id=editor.device,epoch,nearby,cap=cache_bytes(),stamps=std::move(stamps),old=std::move(thumbnails)] {
             if (old.valid()) old.wait();
             std::vector<std::pair<int,std::string>> strip;
             for (auto &[delta,path]:nearby) {
@@ -1565,7 +1575,7 @@ done)sh";
                 } catch (...) {}
             }
             if (closing->load()) return;
-            thumbs.trim();
+            thumbs.trim(cap);
             slint::invoke_from_event_loop([&,closing,epoch,strip=std::move(strip)] {
                 if (closing->load() || epoch!=photo_epoch || !ui->get_gallery()) return;
                 std::vector<slint::Image> images;
@@ -1798,8 +1808,8 @@ done)sh";
                 ui->set_rate("");
                 ui->set_batch_transfer(false);
                 ui->set_searching(false);
-                if (ui->get_page()==3 && (task.action==files::Restore || task.action==files::Delete || task.action==files::Purge))
-                    ui->invoke_settings_load();
+                if (ui->get_page()==9 && (task.action==files::Restore || task.action==files::Delete || task.action==files::Purge))
+                    ui->invoke_load_bin();
                 if (task.action==files::Search && stop_batch.load()) { status(23); return; }
                 bool ok = done == task.names.size();
                 if (resumable && !ok) {
@@ -2330,10 +2340,17 @@ done)sh";
         prompt(job.original);
         ui->set_password(""); ui->set_filename("Extracted");
     });
-    ui->on_restore_entry([&](int i) {
+    ui->on_bin_action([&](int i,int action) {
         if(!available() || bin_id!=serial || size_t(i)>=bin_entries.size()) { status(3);return; }
         const auto &row=bin_entries[i];
-        job=files::Task{files::Restore,serial,left.path,"",{row.entry}};
+        if(action==0) {
+            auto slash=row.entry.rfind('/');
+            job=files::Task{files::Inspect,serial,row.entry.substr(0,slash),"",{row.entry.substr(slash+1)}};
+            execute();
+            return;
+        }
+        if(action!=1 && action!=2)return;
+        job=files::Task{action==2 ? files::Purge : files::Restore,serial,left.path,"",{row.entry}};
         prompt(row.path);
     });
     ui->on_trash_item([&](int i,bool purge) {
@@ -2466,10 +2483,16 @@ done)sh";
             ui->set_rollback(previous!=program&&previous.filename()==program.filename()&&fs::is_regular_file(previous));
         }
     }catch(...){}
+    ui->on_launch_tool([&](int tool){
+        if(ui_test)return;
+        if(serial.empty() || ui->get_device_index()<0){status(3);return;}
+        try{terminal::console(terminal::tool_arguments(serial,tool,ui->get_language()==0));}
+        catch(...){status(11);}
+    });
     ui->on_display_settings([&](int action){
         if(ui_test)return;
         try{
-            files::store_json(storage/"display.json",{{"font",ui->get_font_step()},{"scale",ui->get_scale_step()},{"tray",ui->get_tray()}});
+            files::store_json(storage/"display.json",{{"font",ui->get_font_step()},{"scale",ui->get_scale_step()},{"tray",ui->get_tray()},{"external_tools",ui->get_external_tools()}});
 #ifdef _WIN32
             if(drop)drop->enable_tray(ui->get_tray());
 #endif
@@ -2760,6 +2783,19 @@ done)sh";
         if (argc > 4 && std::string_view(argv[4]) == "monet") { change_language(0); ui->set_monet(true); }
         timer.start(slint::TimerMode::Repeated, std::chrono::milliseconds(250), [&, attempts=0, gesture=0, tool_step=0, pressed_at=0, navigation=false, editing=false]() mutable {
             if (++attempts < 60 && (ui->get_left_busy() || ui->get_right_busy() || attempts < 4)) return;
+            if(check_directory){
+                if(!tool_step++){load(true,argv[3]);return;}
+                int count=0,ready=0;
+                for(size_t i=0;i<left.visible.size()&&i<size_t(ui->get_viewport_rows()+2);++i)
+                    if(left.visible[i].kind==1){
+                        ++count;
+                        if(left.model->row_data(i)->preview.size().width)++ready;
+                    }
+                if(attempts<55 && (!count || ready<count))return;
+                test_passed=count && ready==count && ui->get_left_media() && ui->window().take_snapshot().has_value();
+                std::cout<<"List thumbnails: "<<ready<<"/"<<count<<std::endl;
+                timer.stop();ui->hide();return;
+            }
             if (fixture && gesture < 15) {
                 auto &window = ui->window();
                 using Button = slint::PointerEventButton;
@@ -3148,6 +3184,21 @@ done)sh";
             if (argc>3 && std::string_view(argv[3])=="processes" && serial=="ci-phone") {
                 ui->set_page(6);ui->set_tool_index(1);
             }
+            if(argc>3 && std::string_view(argv[3])=="trash-list" && serial=="ci-phone"){
+                if(!tool_step++){ui->set_page(9);return;}
+                std::vector<TrashRow> rows;
+                for(int n=0;n<30;++n){
+                    auto name=(n%2?"Album-":"report-")+std::to_string(n)+(n%2?"":".txt");
+                    rows.push_back({.name=slint::SharedString(name),.path=slint::SharedString("/sdcard/Download/"+name),.size=n%2?"16 MiB":"4 KiB",.folder=n%2!=0});
+                }
+                ui->set_bin_device("ci-phone");ui->set_bin_size("240 MiB");
+                ui->set_bin_rows(std::make_shared<slint::VectorModel<TrashRow>>(rows));
+                auto &w=ui->window();
+                w.take_snapshot();
+                w.dispatch_pointer_press_event(slint::LogicalPosition({280,470}),slint::PointerEventButton::Left);
+                for(int y=460;y>=326;y-=10)w.dispatch_pointer_move_event(slint::LogicalPosition({280,float(y)}));
+                w.dispatch_pointer_release_event(slint::LogicalPosition({280,326}),slint::PointerEventButton::Left);
+            }
             if (argc>3 && std::string_view(argv[3])=="settings-media" && serial=="ci-phone") {
                 if(!tool_step) {
                     ui->set_page(3);
@@ -3155,10 +3206,6 @@ done)sh";
                     return;
                 }
                 if(tool_step++==1) {
-                    ui->set_bin_device("ci-phone");ui->set_bin_size("16.0 MiB");
-                    ui->set_bin_rows(std::make_shared<slint::VectorModel<TrashRow>>(std::vector<TrashRow>{
-                        {.path="/sdcard/Download/report.txt",.size="4 KiB",.folder=false},
-                        {.path="/sdcard/Pictures/Album",.size="16 MiB",.folder=true}}));
                     ui->window().take_snapshot();
                     ui->window().dispatch_pointer_scroll_event(slint::LogicalPosition({460,280}),0,-490);
                     return;
@@ -3172,6 +3219,49 @@ done)sh";
                     return;
                 }
                 if (ui->get_tool_busy() && attempts<60) return;
+            }
+            if(preview_test) {
+                if(serial!="ci-phone"||attempts>40){test_passed=false;timer.stop();ui->hide();return;}
+                if(tool_step==0){
+                    ui->set_video_previews(true);
+                    for(auto side:{true,false}){
+                        auto &pane=side?left:right;
+                        using namespace std::string_literals;
+                        auto samples=parse_listing("DNY4\0./Camera.jpg\0./Artwork.png\0./Animation.gif\0./Clip.mp4\0./Travel.heic\0./Sample.avif\0\0"
+                            "75331|2026-01-02 03:06:00|-rw-r--r--\n215676|2026-01-02 03:07:00|-rw-r--r--\n"
+                            "268503|2026-01-02 03:08:00|-rw-r--r--\n177860|2026-01-02 03:09:00|-rw-r--r--\n"
+                            "718114|2026-01-02 03:10:00|-rw-r--r--\n113604|2026-01-02 03:11:00|-rw-r--r--\0"s);
+                        pane.rows.insert(pane.rows.end(),samples.begin(),samples.end());
+                        for(int i=0;i<90;++i){
+                            Entry filler{};filler.name=slint::SharedString("scroll-"+std::to_string(i)+".txt");
+                            pane.rows.push_back(filler);
+                        }
+                        present(side);
+                    }
+                    ++tool_step;return;
+                }
+                auto ready=[&](const auto &pane){
+                    size_t end=pane.visible.size()-(tool_step==1?90:0);
+                    for(size_t i=end-6;i<end;++i)
+                        if(!pane.model->row_data(i)->preview.size().width)return false;
+                    return true;
+                };
+                if(!ready(left)||!ready(right))return;
+                if(tool_step==1){
+                    // Scroll outside the viewport, then beyond row retention. Both
+                    // returns must be synchronous, without disk or Android decoding.
+                    android_bridge::dex.clear();
+                    auto scroll=[&](int row){ui->set_left_scroll(-44.f*row);update_previews(true,preview_left);};
+                    scroll(25);
+                    bool retained=ready(left);
+                    scroll(78);
+                    bool evicted=!ready(left);
+                    scroll(0);
+                    if(!retained || !evicted || !ready(left)){test_passed=false;timer.stop();ui->hide();return;}
+                    recent_previews.clear();
+                    left.rows.resize(left.rows.size()-90);right.rows.resize(right.rows.size()-90);
+                    present(true);present(false);++tool_step;return;
+                }
             }
             if(argc>3 && std::string_view(argv[3])=="packages-scroll"){
                 ui->set_page(6);ui->set_tool_index(0);ui->set_tool_state(1);
@@ -3492,6 +3582,9 @@ done)sh";
 #endif
     host.stop();
     closing->store(true);
+    preview_timer.stop();
+    preview_left.stop=true;preview_right.stop=true;
+    for(auto state:{&preview_left,&preview_right})if(state->worker.valid())state->worker.wait();
     if(report.valid())report.wait();
     if(watch_folder.valid())watch_folder.wait();
     stop_wallpaper=true; if (wallpaper.valid()) wallpaper.wait();
@@ -3509,7 +3602,7 @@ done)sh";
     if (prefetch.valid()) prefetch.wait();
     if (left.worker.valid()) left.worker.wait();
     if (right.worker.valid()) right.worker.wait();
-    if (fixture) {
+    if (fixture||preview_test) {
         std::error_code cleanup;
         fs::remove_all(config.parent_path(),cleanup);
     }

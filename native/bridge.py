@@ -3,6 +3,14 @@ import os,subprocess,sys,shutil
 from pathlib import Path
 base=Path(os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT") or Path.home()/"AppData/Local/Android/Sdk")
 out=Path(sys.argv[1]).resolve()
+if len(sys.argv)==3:
+    dest=Path(sys.argv[2])
+    if (out/"classes.dex").is_file():
+        dest.mkdir(exist_ok=True,parents=True)
+        target=dest/"dny-bridge.dex"
+        if not target.exists() or target.read_bytes()!=(out/"classes.dex").read_bytes():
+            shutil.copyfile(out/"classes.dex",target)
+    sys.exit(0)
 platforms=sorted(base.glob("platforms/android-*/android.jar"))
 tools=sorted(base.glob("build-tools/*/lib/d8.jar"))
 out.mkdir(exist_ok=True,parents=True)

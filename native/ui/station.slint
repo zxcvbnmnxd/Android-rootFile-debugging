@@ -15,10 +15,16 @@ export component Station inherits VerticalLayout {
     in property <bool> paused;
     in property <bool> retry;
     callback action(int,int,string);
+    in property <bool> external;
+    callback launch(int);
     spacing: 10px;
     SegmentedButton {horizontal-stretch:0;
         labels: root.en ? ["Queue","Shell","Monitor","Storage","Drafts","Setup"] : ["传输队列","终端","监控","存储","草稿","环境检测"];
         current-index <=> root.tab;
+        select(i)=>{
+            if root.external && i!=0 && i!=4 {root.launch(i);}
+            else {root.tab=i;}
+        }
     }
     if root.tab==0 : HorizontalLayout {
         height:40px; spacing:8px;

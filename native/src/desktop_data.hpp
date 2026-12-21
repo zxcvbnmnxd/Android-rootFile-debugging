@@ -1,6 +1,7 @@
 #pragma once
 #include "jobs.hpp"
 #include <picosha2.h>
+#include <optional>
 namespace files {
 inline std::string volume(uint64_t bytes) {
     const char *units[]={"B","KiB","MiB","GiB","TiB"};
@@ -47,10 +48,12 @@ echo "$i $t ${n:--1}"
 class ThumbCache {
     fs::path dir;
     std::mutex lock;
+    std::optional<uint64_t> estimated;
 public:
     explicit ThumbCache(fs::path base):dir(std::move(base)){}
-    uint64_t trim(uint64_t cap=64*1024*1024) {
+    uint64_t trim(uint64_t cap=64*1024*1024,bool incremental=false) {
         std::lock_guard g(lock);
+        if(incremental && estimated && *estimated<=cap)return *estimated;
         std::vector<std::pair<fs::file_time_type,fs::path>> paths;
         uint64_t total=0;
         std::error_code ec;
@@ -68,6 +71,7 @@ public:
                 if(!ec && fs::remove(path,ec)) total-=bytes;
             }
         }
+        estimated=total;
         return total;
     }
     std::string get(const std::string &key) {
@@ -92,6 +96,7 @@ public:
         std::ofstream out(tmp,std::ios::binary);out<<png;out.close();
         if(out) fs::rename(tmp,path,ec);
         if(!out || ec) fs::remove(tmp,ec);
+        else if(estimated)*estimated+=png.size();
     }
 };
 }

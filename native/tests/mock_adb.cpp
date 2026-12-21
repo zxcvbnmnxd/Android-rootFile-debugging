@@ -3,11 +3,21 @@
 #include <fcntl.h>
 #endif
 #include <iostream>
+#include <fstream>
 #include <cstdlib>
 #include <string_view>
 
 int main(int argc, char **argv) {
     using namespace std::literals;
+    if(argc==5 && argv[2]=="ci-phone"sv && argv[3]=="exec-out"sv &&
+       std::string_view(argv[4]).find("Sample.avif")!=std::string_view::npos){
+        if(auto path=std::getenv("DNY_PREVIEW_AVIF")){
+#ifdef _WIN32
+            _setmode(_fileno(stdout),_O_BINARY);
+#endif
+            std::ifstream data(path,std::ios::binary);std::cout<<data.rdbuf();return 0;
+        }
+    }
     if (argc==6 && argv[3]=="exec-out"sv && argv[4]=="screencap"sv && argv[5]=="-p"sv) {
 #ifdef _WIN32
         _setmode(_fileno(stdout),_O_BINARY);
@@ -37,6 +47,12 @@ int main(int argc, char **argv) {
     if (argc==6 && argv[2]=="ci-phone"sv && argv[3]=="push"sv && argv[5]=="/data/local/tmp/dny.12345678/item"sv) return 0;
     if (argc==6 && argv[2]=="ci-phone"sv && argv[4]=="-T"sv) {
         std::string_view cmd(argv[5]);
+        if(cmd.find("DnyBridge thumbs ")!=cmd.npos){
+            if(auto path=std::getenv("DNY_PREVIEW_FIXTURE")){
+                std::ifstream data(path);
+                std::cout<<data.rdbuf();return 0;
+            }
+        }
         if (cmd.find("/fixture-source/first.test")!=cmd.npos && cmd.find("cp -RnP")!=cmd.npos) return 0;
         if(cmd.find("then printf y; fi")!=cmd.npos && cmd.find("/sdcard/sub")!=cmd.npos){std::cout<<"y";return 0;}
         if(cmd.find("mktemp -d .dny-trash.")!=cmd.npos){std::cout<<".dny-trash.12345678";return 0;}

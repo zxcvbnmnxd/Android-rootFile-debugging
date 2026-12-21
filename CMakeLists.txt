@@ -176,7 +176,10 @@ if(DNY_BUILD_BRIDGE AND Python3_Interpreter_FOUND)
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/native/bridge.py" "${CMAKE_BINARY_DIR}/helper"
         COMMAND "${CMAKE_COMMAND}" -E touch "${CMAKE_BINARY_DIR}/helper/stamp"
         DEPENDS native/bridge.py native/DnyBridge.java VERBATIM)
-    add_custom_target(dny_bridge DEPENDS "${CMAKE_BINARY_DIR}/helper/stamp")
+    add_custom_target(dny_bridge
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/native/bridge.py"
+            "${CMAKE_BINARY_DIR}/helper" "$<TARGET_FILE_DIR:dny>"
+        DEPENDS "${CMAKE_BINARY_DIR}/helper/stamp" VERBATIM)
     add_dependencies(dny dny_bridge)
     install(FILES "${CMAKE_BINARY_DIR}/helper/classes.dex" DESTINATION . RENAME dny-bridge.dex OPTIONAL)
 endif()
